@@ -1,15 +1,37 @@
-import React, { useEffect, useState } from 'react';
-import { Save } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  FileCheck2,
+  Save,
+  Search,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import {
+  activeFirestoreDatabaseId,
+  activeFunctionsRegion,
+  isAppCheckConfigured,
+} from '../lib/firebase';
+import { exportSingleSheetWorkbook } from '../services/exportService';
+import {
+  subscribeAuditLogs,
   subscribeSystemSettings,
   updateFamilyProfile,
   updateSystemSettings,
 } from '../services/firestoreService';
-import { VALIDATION_LIMITS } from '../utils/formatters';
+import type { AuditLog } from '../types';
+import { formatTimestampMY, VALIDATION_LIMITS } from '../utils/formatters';
+
+type AdminTab = 'TETAPAN' | 'LOG_AUDIT';
 
 export function SettingsPage() {
   const { family, profile, refreshProfile } = useAuth();
+
+  const [activeTab, setActiveTab] = useState<AdminTab>('TETAPAN');
 
   const [familyName, setFamilyName] = useState('');
   const [familyCode, setFamilyCode] = useState('');
@@ -22,6 +44,17 @@ export function SettingsPage() {
   const [savingFamily, setSavingFamily] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Audit Logs state (SUPER_ADMIN only)
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [loadingLogs, setLoadingLogs] = useState(false);
+  const [logSearch, setLogSearch] = useState('');
+  const [actionFilter, setActionFilter] = useState('SEMUA');
+  const [collectionFilter, setCollectionFilter] = useState('SEMUA');
+  const [logPage, setLogPage] = useState(1);
+  const [logPageSize, setLogPageSize] = useState(15);
+
+  const isSuperAdmin = profile?.role === 'SUPER_ADMIN';
 
   useEffect(() => {
     if (family) {
@@ -42,6 +75,58 @@ export function SettingsPage() {
     });
     return () => unsub();
   }, [family]);
+
+  useEffect(() => {
+    if (!family || !profile || !isSuperAdmin) return;
+    setLoadingLogs(true);
+    const unsub = subscribeAuditLogs(family.id, profile.uid, (items) => {
+      setAuditLogs(items);
+      setLoadingLogs(false);
+    });
+    return () => unsub();
+  }, [family, profile, isSuperAdmin]);
+
+  const distinctActions = useMemo(
+    () => Array.from(new Set(auditLogs.map((l) => l.action))).sort(),
+    [auditLogs]
+  );
+
+  const distinctCollections = useMemo(
+    () =>
+      Array.from(
+        new Set(auditLogs.map((l) => l.targetCollection).filter((c): c is string => Boolean(c)))
+      ).sort(),
+    [auditLogs]
+  );
+
+  const filteredLogs = useMemo(() => {
+    const q = logSearch.trim().toLowerCase();
+    return auditLogs.filter((l) => {
+      if (actionFilter !== 'SEMUA' && l.action !== actionFilter) return false;
+      if (collectionFilter !== 'SEMUA' && (l.targetCollection || '') !== collectionFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        l.action.toLowerCase().includes(q) ||
+        (l.actorUserId || '').toLowerCase().includes(q) ||
+        (l.details || '').toLowerCase().includes(q) ||
+        (l.targetCollection || '').toLowerCase().includes(q) ||
+        (l.targetId || '').toLowerCase().includes(q)
+      );
+    });
+  }, [auditLogs, actionFilter, collectionFilter, logSearch]);
+
+  useEffect(() => {
+    setLogPage(1);
+  }, [logSearch, actionFilter, collectionFilter, logPageSize]);
+
+  const totalLogPages = Math.max(1, Math.ceil(filteredLogs.length / logPageSize));
+  const safeLogPage = Math.min(logPage, totalLogPages);
+  const paginatedLogs = useMemo(() => {
+    const start = (safeLogPage - 1) * logPageSize;
+    return filteredLogs.slice(start, start + logPageSize);
+  }, [filteredLogs, safeLogPage, logPageSize]);
 
   const handleSaveFamily = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,15 +175,42 @@ export function SettingsPage() {
     }
   };
 
+  const handleExportAuditLogs = () => {
+    exportSingleSheetWorkbook({
+      sheetName: 'Log_Audit_Sistem',
+      fileNamePrefix: 'Log_Audit_MyAsetKu',
+      rows: filteredLogs.map((l) => ({
+        Masa: formatTimestampMY(l.createdAt),
+        Pelaku: l.actorUserId || l.actorUid,
+        Tindakan: l.action,
+        Koleksi: l.targetCollection || '-',
+        'ID Sasaran': l.targetId || '-',
+        Perincian: l.details || '-',
+      })),
+      emptyLabel: 'Tiada rekod log audit.',
+    });
+  };
+
+  if (!family || !profile) return null;
+
   return (
-    <div className="space-y-6 max-w-4xl">
-      <div>
-        <h2 className="font-display text-xl font-bold text-slate-900">
-          Admin dan Tetapan Sistem
-        </h2>
-        <p className="text-sm text-slate-600 mt-0.5">
-          Kemas kini profil keluarga, tempoh amaran peringatan dan keutamaan jejak audit.
-        </p>
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h2 className="font-display text-xl font-bold text-slate-900">
+            Panel Pentadbir, Tetapan &amp; Log Audit
+          </h2>
+          <p className="text-sm text-slate-600 mt-0.5">
+            Urus profil keluarga, ambang peringatan, konfigurasi keselamatan dan semak rekod jejak audit sistem.
+          </p>
+        </div>
+        <Link
+          to="/pengguna"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold min-h-[44px] self-start sm:self-auto"
+        >
+          <Users className="w-4 h-4" />
+          <span>Urus Ahli Keluarga</span>
+        </Link>
       </div>
 
       {message && (
@@ -114,130 +226,379 @@ export function SettingsPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Profil Keluarga */}
-        <form
-          onSubmit={handleSaveFamily}
-          className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+      {/* Tabs */}
+      <div className="flex items-center gap-2 border-b border-slate-200">
+        <button
+          type="button"
+          onClick={() => setActiveTab('TETAPAN')}
+          className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors min-h-[44px] ${
+            activeTab === 'TETAPAN'
+              ? 'border-emerald-600 text-emerald-700'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
         >
-          <div className="pb-3 border-b border-slate-100">
-            <h3 className="font-display text-base font-bold text-slate-900">Profil Keluarga</h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Maklumat pengenalan utama akaun keluarga ini.
-            </p>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Keluarga</label>
-            <input
-              type="text"
-              value={familyName}
-              onChange={(e) => setFamilyName(e.target.value)}
-              maxLength={VALIDATION_LIMITS.familyNameMax}
-              required
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Kod Keluarga</label>
-            <input
-              type="text"
-              value={familyCode}
-              onChange={(e) => setFamilyCode(e.target.value.toUpperCase())}
-              maxLength={VALIDATION_LIMITS.familyCodeMax}
-              required
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm font-mono"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Alamat</label>
-            <textarea
-              rows={2}
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              maxLength={VALIDATION_LIMITS.familyAddressMax}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={savingFamily}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-semibold"
-          >
-            <Save className="w-4 h-4" />
-            <span>{savingFamily ? 'Menyimpan...' : 'Simpan Profil Keluarga'}</span>
-          </button>
-        </form>
-
-        {/* Tetapan Peringatan & Sistem */}
-        <form
-          onSubmit={handleSaveSettings}
-          className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+          Tetapan Keluarga &amp; Keselamatan
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('LOG_AUDIT')}
+          className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors min-h-[44px] ${
+            activeTab === 'LOG_AUDIT'
+              ? 'border-emerald-600 text-emerald-700'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
         >
-          <div className="pb-3 border-b border-slate-100">
-            <h3 className="font-display text-base font-bold text-slate-900">
-              Tetapan Peringatan dan Audit
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Konfigurasi ambang amaran automatik untuk aset dan servis.
-            </p>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Amaran Waranti Hampir Tamat (Hari Sebelum)
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={365}
-              value={warrantyAlertDays}
-              onChange={(e) => setWarrantyAlertDays(Number(e.target.value))}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm font-mono"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Amaran Servis Akan Datang (Hari Sebelum)
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={365}
-              value={serviceAlertDays}
-              onChange={(e) => setServiceAlertDays(Number(e.target.value))}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm font-mono"
-            />
-          </div>
-
-          <label className="flex items-center gap-2.5 pt-1 text-xs font-medium text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={enableAuditTrail}
-              onChange={(e) => setEnableAuditTrail(e.target.checked)}
-              className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
-            />
-            <span>Aktifkan Rakaman Jejak Audit (Audit Trail)</span>
-          </label>
-
-          <div className="text-xs text-slate-500 pt-1">
-            Format Tarikh: <span className="font-mono font-medium text-slate-700">DD/MM/YYYY</span> · Mata Wang: <span className="font-mono font-medium text-slate-700">RM (MYR)</span>
-          </div>
-
-          <button
-            type="submit"
-            disabled={savingSettings}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
-          >
-            <Save className="w-4 h-4" />
-            <span>{savingSettings ? 'Menyimpan...' : 'Simpan Tetapan Sistem'}</span>
-          </button>
-        </form>
+          Log Audit Sistem {isSuperAdmin ? `(${auditLogs.length})` : ''}
+        </button>
       </div>
+
+      {activeTab === 'TETAPAN' ? (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Profil Keluarga */}
+            <form
+              onSubmit={handleSaveFamily}
+              className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+            >
+              <div className="pb-3 border-b border-slate-100">
+                <h3 className="font-display text-base font-bold text-slate-900">Profil Keluarga</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Maklumat pengenalan utama akaun keluarga ini.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nama Keluarga
+                </label>
+                <input
+                  type="text"
+                  value={familyName}
+                  onChange={(e) => setFamilyName(e.target.value)}
+                  maxLength={VALIDATION_LIMITS.familyNameMax}
+                  required
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm min-h-[44px]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Kod Keluarga
+                </label>
+                <input
+                  type="text"
+                  value={familyCode}
+                  onChange={(e) => setFamilyCode(e.target.value.toUpperCase())}
+                  maxLength={VALIDATION_LIMITS.familyCodeMax}
+                  required
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm font-mono min-h-[44px]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Alamat</label>
+                <textarea
+                  rows={2}
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  maxLength={VALIDATION_LIMITS.familyAddressMax}
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingFamily}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-semibold min-h-[44px]"
+              >
+                <Save className="w-4 h-4" />
+                <span>{savingFamily ? 'Menyimpan...' : 'Simpan Profil Keluarga'}</span>
+              </button>
+            </form>
+
+            {/* Tetapan Peringatan & Sistem */}
+            <form
+              onSubmit={handleSaveSettings}
+              className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+            >
+              <div className="pb-3 border-b border-slate-100">
+                <h3 className="font-display text-base font-bold text-slate-900">
+                  Tetapan Peringatan dan Audit
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Konfigurasi ambang amaran automatik untuk aset dan servis.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Amaran Waranti Hampir Tamat (Hari Sebelum)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={warrantyAlertDays}
+                  onChange={(e) => setWarrantyAlertDays(Number(e.target.value))}
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm font-mono min-h-[44px]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Amaran Servis Akan Datang (Hari Sebelum)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={serviceAlertDays}
+                  onChange={(e) => setServiceAlertDays(Number(e.target.value))}
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm font-mono min-h-[44px]"
+                />
+              </div>
+
+              <label className="flex items-center gap-2.5 pt-1 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={enableAuditTrail}
+                  onChange={(e) => setEnableAuditTrail(e.target.checked)}
+                  className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                />
+                <span>Aktifkan Rakaman Jejak Audit (Audit Trail)</span>
+              </label>
+
+              <div className="text-xs text-slate-500 pt-1">
+                Format Tarikh: <span className="font-mono font-medium text-slate-700">DD/MM/YYYY</span> · Mata Wang:{' '}
+                <span className="font-mono font-medium text-slate-700">RM (MYR)</span>
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold min-h-[44px]"
+              >
+                <Save className="w-4 h-4" />
+                <span>{savingSettings ? 'Menyimpan...' : 'Simpan Tetapan Sistem'}</span>
+              </button>
+            </form>
+          </div>
+
+          {/* Ringkasan Konfigurasi Keselamatan & Infrastruktur */}
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
+              <ShieldCheck className="w-4 h-4 text-emerald-700" />
+              <h3 className="font-display text-sm font-bold text-slate-900">
+                Konfigurasi Keselamatan &amp; Infrastruktur Semasa
+              </h3>
+            </div>
+
+            <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                <dt className="text-slate-500">Firebase App Check (reCAPTCHA v3)</dt>
+                <dd className="font-semibold text-slate-900 mt-1">
+                  {isAppCheckConfigured ? 'Kunci Tapak Dikonfigurasi' : 'Belum Dikonfigurasi (Pilihan)'}
+                </dd>
+              </div>
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                <dt className="text-slate-500">Pangkalan Data Firestore</dt>
+                <dd className="font-mono font-semibold text-slate-900 mt-1 truncate">
+                  {activeFirestoreDatabaseId}
+                </dd>
+              </div>
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                <dt className="text-slate-500">Wilayah Cloud Functions</dt>
+                <dd className="font-mono font-semibold text-slate-900 mt-1">
+                  {activeFunctionsRegion}
+                </dd>
+              </div>
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                <dt className="text-slate-500">Pengasingan Keluarga &amp; Ahli</dt>
+                <dd className="font-mono font-semibold text-slate-900 mt-1 tabular-nums">
+                  {family.memberUids.length} / 25 ahli berdaftar
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      ) : !isSuperAdmin ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-2">
+          <FileCheck2 className="w-9 h-9 text-slate-300 mx-auto" />
+          <h3 className="text-sm font-bold text-slate-900">Akses Log Audit Terhad</h3>
+          <p className="text-xs text-slate-600 max-w-md mx-auto">
+            Selaras dengan peraturan keselamatan sistem, rekod Log Audit hanya boleh diakses oleh Super Admin keluarga ini.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {/* Filter Bar */}
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+              <div className="md:col-span-5 relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={logSearch}
+                  onChange={(e) => setLogSearch(e.target.value)}
+                  placeholder="Cari ID pengguna, tindakan, perincian atau ID rekod..."
+                  className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg min-h-[44px]"
+                />
+              </div>
+
+              <div className="md:col-span-3">
+                <select
+                  aria-label="Tapis tindakan audit"
+                  value={actionFilter}
+                  onChange={(e) => setActionFilter(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white min-h-[44px]"
+                >
+                  <option value="SEMUA">Semua Tindakan</option>
+                  {distinctActions.map((act) => (
+                    <option key={act} value={act}>
+                      {act}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="md:col-span-2">
+                <select
+                  aria-label="Tapis koleksi sasaran"
+                  value={collectionFilter}
+                  onChange={(e) => setCollectionFilter(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white min-h-[44px]"
+                >
+                  <option value="SEMUA">Semua Koleksi</option>
+                  {distinctCollections.map((col) => (
+                    <option key={col} value={col}>
+                      {col}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="md:col-span-2 flex justify-end">
+                <button
+                  type="button"
+                  disabled={filteredLogs.length === 0}
+                  onClick={handleExportAuditLogs}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-600 text-emerald-700 hover:bg-emerald-50 disabled:opacity-40 text-xs font-semibold min-h-[44px]"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Eksport (.xlsx)</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {loadingLogs ? (
+            <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-500">
+              Memuatkan rekod log audit...
+            </div>
+          ) : filteredLogs.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-500">
+              Tiada rekod log audit yang sepadan dengan penapis anda.
+            </div>
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="hidden lg:block overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                      <th className="py-3 px-4">Tarikh &amp; Masa</th>
+                      <th className="py-3 px-4">Pelaku</th>
+                      <th className="py-3 px-4">Tindakan</th>
+                      <th className="py-3 px-4">Koleksi</th>
+                      <th className="py-3 px-4">Perincian</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {paginatedLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-slate-50/60">
+                        <td className="py-3 px-4 font-mono text-slate-600 whitespace-nowrap tabular-nums">
+                          {formatTimestampMY(log.createdAt)}
+                        </td>
+                        <td className="py-3 px-4 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                          {log.actorUserId || log.actorUid}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-emerald-800 whitespace-nowrap">
+                          {log.action}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-slate-600 whitespace-nowrap">
+                          {log.targetCollection || '-'}
+                        </td>
+                        <td className="py-3 px-4 text-slate-700">{log.details || '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="lg:hidden divide-y divide-slate-200">
+                {paginatedLogs.map((log) => (
+                  <div key={log.id} className="p-4 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-slate-900">{log.action}</span>
+                      <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                        {formatTimestampMY(log.createdAt)}
+                      </span>
+                    </div>
+                    <div className="text-slate-600">
+                      Oleh <span className="font-mono font-semibold">{log.actorUserId || log.actorUid}</span>
+                      {log.targetCollection ? ` · ${log.targetCollection}` : ''}
+                    </div>
+                    {log.details && <div className="text-slate-700">{log.details}</div>}
+                  </div>
+                ))}
+              </div>
+
+              <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-slate-600">
+                <div className="flex items-center gap-2">
+                  <span className="tabular-nums">
+                    {(safeLogPage - 1) * logPageSize + 1}–
+                    {Math.min(safeLogPage * logPageSize, filteredLogs.length)} daripada{' '}
+                    {filteredLogs.length} log
+                  </span>
+                  <select
+                    aria-label="Saiz halaman log audit"
+                    value={logPageSize}
+                    onChange={(e) => setLogPageSize(Number(e.target.value))}
+                    className="px-2 py-1 border border-slate-300 rounded bg-white text-xs"
+                  >
+                    <option value={15}>15 / halaman</option>
+                    <option value={30}>30 / halaman</option>
+                    <option value={50}>50 / halaman</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={safeLogPage <= 1}
+                    onClick={() => setLogPage((p) => Math.max(1, p - 1))}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-300 bg-white disabled:opacity-40 min-h-[36px]"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>Sebelum</span>
+                  </button>
+                  <span className="px-2 font-mono tabular-nums">
+                    {safeLogPage} / {totalLogPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeLogPage >= totalLogPages}
+                    onClick={() => setLogPage((p) => Math.min(totalLogPages, p + 1))}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-300 bg-white disabled:opacity-40 min-h-[36px]"
+                  >
+                    <span>Seterusnya</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

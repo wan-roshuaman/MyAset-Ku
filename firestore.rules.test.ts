@@ -1,7 +1,30 @@
 /**
- * Ujian Peraturan Keselamatan Firestore (Dirty Dozen) untuk MyAset-Ku.
- * Dijalankan dengan Firebase Emulator Suite (@firebase/rules-unit-testing).
+ * Ujian Peraturan Keselamatan Firestore (Dirty Dozen + Ujian Positif) untuk MyAset-Ku.
+ * Jalankan bersama Firebase Firestore Emulator:
+ *   firebase emulators:exec --only firestore "npx tsx firestore.rules.test.ts"
  */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+  type RulesTestEnvironment,
+} from '@firebase/rules-unit-testing';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+
 export interface DirtyDozenScenario {
   id: number;
   name: string;
@@ -96,3 +119,338 @@ export const DIRTY_DOZEN_TESTS: DirtyDozenScenario[] = [
     description: 'Klien cuba membaca userCredentials atau memadam auditLogs.',
   },
 ];
+
+async function seedBaseData(testEnv: RulesTestEnvironment) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = new Date();
+
+    await setDoc(doc(db, 'families', 'famA'), {
+      name: 'Keluarga A',
+      code: 'KEL_A',
+      ownerUid: 'adminA',
+      memberUids: ['adminA', 'memberA'],
+      currency: 'MYR',
+      status: 'AKTIF',
+      createdAt: now,
+      updatedAt: now,
+      createdBy: 'adminA',
+    });
+
+    await setDoc(doc(db, 'families', 'famB'), {
+      name: 'Keluarga B',
+      code: 'KEL_B',
+      ownerUid: 'adminB',
+      memberUids: ['adminB'],
+      currency: 'MYR',
+      status: 'AKTIF',
+      createdAt: now,
+      updatedAt: now,
+      createdBy: 'adminB',
+    });
+
+    await setDoc(doc(db, 'users', 'adminA'), {
+      uid: 'adminA',
+      userId: 'admin_a',
+      displayName: 'Admin A',
+      familyId: 'famA',
+      familyOwnerUid: 'adminA',
+      familyAdminUids: ['adminA'],
+      role: 'SUPER_ADMIN',
+      status: 'AKTIF',
+      createdAt: now,
+      updatedAt: now,
+      createdBy: 'adminA',
+    });
+
+    await setDoc(doc(db, 'users', 'memberA'), {
+      uid: 'memberA',
+      userId: 'ahli_a',
+      displayName: 'Ahli A',
+      familyId: 'famA',
+      familyOwnerUid: 'adminA',
+      familyAdminUids: ['adminA'],
+      role: 'FAMILY_MEMBER',
+      status: 'AKTIF',
+      createdAt: now,
+      updatedAt: now,
+      createdBy: 'adminA',
+    });
+
+    await setDoc(doc(db, 'users', 'adminB'), {
+      uid: 'adminB',
+      userId: 'admin_b',
+      displayName: 'Admin B',
+      familyId: 'famB',
+      familyOwnerUid: 'adminB',
+      familyAdminUids: ['adminB'],
+      role: 'SUPER_ADMIN',
+      status: 'AKTIF',
+      createdAt: now,
+      updatedAt: now,
+      createdBy: 'adminB',
+    });
+
+    await setDoc(doc(db, 'categories', 'catA'), {
+      familyId: 'famA',
+      memberUids: ['adminA', 'memberA'],
+      name: 'Kenderaan',
+      code: 'KENDERAAN',
+      subcategories: ['Kereta'],
+      isArchived: false,
+      sortOrder: 1,
+      createdAt: now,
+      updatedAt: now,
+      createdBy: 'adminA',
+    });
+
+    await setDoc(doc(db, 'assets', 'astA'), {
+      familyId: 'famA',
+      memberUids: ['adminA', 'memberA'],
+      assetCode: 'AST-2026-001',
+      name: 'Myvi Keluarga A',
+      categoryId: 'catA',
+      purchasePrice: 45000,
+      status: 'Aktif',
+      photoUrls: [],
+      createdAt: now,
+      updatedAt: now,
+      createdBy: 'adminA',
+    });
+
+    await setDoc(doc(db, 'assets', 'astB'), {
+      familyId: 'famB',
+      memberUids: ['adminB'],
+      assetCode: 'AST-2026-999',
+      name: 'Aset Keluarga B',
+      categoryId: 'catB',
+      purchasePrice: 1200,
+      status: 'Aktif',
+      photoUrls: [],
+      createdAt: now,
+      updatedAt: now,
+      createdBy: 'adminB',
+    });
+
+    await setDoc(doc(db, 'systemSettings', 'famA'), {
+      familyId: 'famA',
+      memberUids: ['adminA', 'memberA'],
+      warrantyAlertDays: 30,
+      serviceAlertDays: 14,
+      enableAuditTrail: true,
+      defaultDateFormat: 'DD/MM/YYYY',
+      createdAt: now,
+      updatedAt: now,
+      createdBy: 'adminA',
+    });
+
+    await setDoc(doc(db, 'userCredentials', 'adminA'), {
+      uid: 'adminA',
+      userId: 'admin_a',
+      passwordHash: '$2a$12$examplehash',
+    });
+
+    await setDoc(doc(db, 'auditLogs', 'logA'), {
+      familyId: 'famA',
+      superAdminUids: ['adminA'],
+      actorUid: 'adminA',
+      action: 'UJIAN',
+      createdAt: now,
+      updatedAt: now,
+      createdBy: 'adminA',
+    });
+  });
+}
+
+export async function runFirestoreSecuritySuite() {
+  const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+  const testEnv = await initializeTestEnvironment({
+    projectId: 'myaset-ku-test',
+    firestore: { rules },
+  });
+
+  try {
+    await seedBaseData(testEnv);
+
+    const adminADb = testEnv.authenticatedContext('adminA', {
+      firebase: { sign_in_provider: 'custom' },
+    }).firestore();
+
+    const memberADb = testEnv.authenticatedContext('memberA', {
+      firebase: { sign_in_provider: 'custom' },
+    }).firestore();
+
+    const unverifiedDb = testEnv.authenticatedContext('outsider', {
+      email: 'outsider@example.com',
+      email_verified: false,
+      firebase: { sign_in_provider: 'password' },
+    }).firestore();
+
+    // 1. Cross-family read
+    await assertFails(getDoc(doc(memberADb, 'assets', 'astB')));
+
+    // 2. Cross-family write
+    await assertFails(
+      setDoc(doc(adminADb, 'categories', 'catCross'), {
+        familyId: 'famB',
+        memberUids: ['adminA'],
+        name: 'Pencerobohan',
+        code: 'CEROBOH',
+        subcategories: [],
+        isArchived: false,
+        sortOrder: 99,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        createdBy: 'adminA',
+      })
+    );
+
+    // 3. Self role escalation on create
+    await assertFails(
+      setDoc(doc(unverifiedDb, 'users', 'outsider'), {
+        uid: 'outsider',
+        userId: 'outsider',
+        displayName: 'Outsider',
+        familyId: 'famA',
+        familyOwnerUid: 'adminA',
+        familyAdminUids: ['adminA'],
+        role: 'SUPER_ADMIN',
+        status: 'AKTIF',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        createdBy: 'outsider',
+      })
+    );
+
+    // 4. Self role escalation on update
+    await assertFails(
+      updateDoc(doc(memberADb, 'users', 'memberA'), {
+        role: 'FAMILY_ADMIN',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // 5. Shadow field injection
+    await assertFails(
+      setDoc(doc(memberADb, 'assets', 'astShadow'), {
+        familyId: 'famA',
+        memberUids: ['adminA', 'memberA'],
+        assetCode: 'AST-2026-002',
+        name: 'TV Ruang Tamu',
+        categoryId: 'catA',
+        purchasePrice: 2000,
+        status: 'Aktif',
+        photoUrls: [],
+        isAdmin: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        createdBy: 'memberA',
+      })
+    );
+
+    // 6. Unverified email spoofing
+    await assertFails(getDoc(doc(unverifiedDb, 'families', 'famA')));
+
+    // 7. Document ID poisoning
+    await assertFails(
+      setDoc(doc(adminADb, 'categories', 'bad id with spaces!'), {
+        familyId: 'famA',
+        memberUids: ['adminA', 'memberA'],
+        name: 'Ujian',
+        code: 'UJIAN',
+        subcategories: [],
+        isArchived: false,
+        sortOrder: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        createdBy: 'adminA',
+      })
+    );
+
+    // 8. Payload bloat (>30 subcategories)
+    await assertFails(
+      setDoc(doc(adminADb, 'categories', 'catBloat'), {
+        familyId: 'famA',
+        memberUids: ['adminA', 'memberA'],
+        name: 'Bloat',
+        code: 'BLOAT',
+        subcategories: Array.from({ length: 35 }, (_, i) => `Sub ${i}`),
+        isArchived: false,
+        sortOrder: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        createdBy: 'adminA',
+      })
+    );
+
+    // 9. Client timestamp forgery
+    await assertFails(
+      setDoc(doc(memberADb, 'purchases', 'purForge'), {
+        familyId: 'famA',
+        memberUids: ['adminA', 'memberA'],
+        purchaseCode: 'BLI-2026-001',
+        itemName: 'Kipas',
+        purchaseDate: '2026-12-01',
+        quantity: 1,
+        unitPrice: 120,
+        totalPrice: 120,
+        createdAt: new Date('2020-01-01'),
+        updatedAt: new Date('2020-01-01'),
+        createdBy: 'memberA',
+      })
+    );
+
+    // 10. Immutable field mutation
+    await assertFails(
+      updateDoc(doc(adminADb, 'assets', 'astA'), {
+        familyId: 'famB',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // 11. Member privilege abuse on settings
+    await assertFails(
+      updateDoc(doc(memberADb, 'systemSettings', 'famA'), {
+        warrantyAlertDays: 5,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // 12. Locked collection & audit tampering
+    await assertFails(getDoc(doc(adminADb, 'userCredentials', 'adminA')));
+    await assertFails(deleteDoc(doc(adminADb, 'auditLogs', 'logA')));
+
+    // Positive checks: valid member list query & admin audit log read
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(memberADb, 'assets'),
+          where('familyId', '==', 'famA'),
+          where('memberUids', 'array-contains', 'memberA')
+        )
+      )
+    );
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(adminADb, 'auditLogs'),
+          where('familyId', '==', 'famA'),
+          where('superAdminUids', 'array-contains', 'adminA')
+        )
+      )
+    );
+
+    assert.equal(DIRTY_DOZEN_TESTS.length, 12);
+    console.log('Semua 12 ujian keselamatan Dirty Dozen dan ujian positif LULUS.');
+  } finally {
+    await testEnv.cleanup();
+  }
+}
+
+const isDirectRun = process.argv[1]?.endsWith('firestore.rules.test.ts');
+if (isDirectRun) {
+  runFirestoreSecuritySuite().catch((err) => {
+    console.error('Ujian peraturan keselamatan gagal:', err);
+    process.exit(1);
+  });
+}

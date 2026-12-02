@@ -316,7 +316,7 @@ service cloud.firestore {
 
       allow list: if isVerifiedUser() && (
         resource.data.ownerUid == request.auth.uid ||
-        (resource.data.memberUids is list && resource.data.memberUids.size() <= 25 && request.auth.uid in resource.data.memberUids)
+        request.auth.uid in resource.data.memberUids
       );
 
       allow create: if isValidId(familyId) && isVerifiedUser() &&
@@ -355,7 +355,7 @@ service cloud.firestore {
       allow list: if isVerifiedUser() && (
         resource.data.uid == request.auth.uid ||
         resource.data.familyOwnerUid == request.auth.uid ||
-        (resource.data.familyAdminUids is list && resource.data.familyAdminUids.size() <= 10 && request.auth.uid in resource.data.familyAdminUids) ||
+        request.auth.uid in resource.data.familyAdminUids ||
         isBootstrappedAdmin()
       );
 
@@ -417,11 +417,7 @@ service cloud.firestore {
     match /categories/{categoryId} {
       allow get: if isValidId(categoryId) && isActiveFamilyMember(existing().familyId);
 
-      allow list: if isVerifiedUser() && (
-        resource.data.memberUids is list &&
-        resource.data.memberUids.size() <= 25 &&
-        request.auth.uid in resource.data.memberUids
-      );
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
 
       allow create: if isValidId(categoryId) && isVerifiedUser() &&
         isValidCategory(incoming()) &&
@@ -454,11 +450,7 @@ service cloud.firestore {
     match /assets/{assetId} {
       allow get: if isValidId(assetId) && isActiveFamilyMember(existing().familyId);
 
-      allow list: if isVerifiedUser() && (
-        resource.data.memberUids is list &&
-        resource.data.memberUids.size() <= 25 &&
-        request.auth.uid in resource.data.memberUids
-      );
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
 
       allow create: if isValidId(assetId) && isVerifiedUser() &&
         isValidAsset(incoming()) &&
@@ -498,11 +490,7 @@ service cloud.firestore {
     match /purchases/{purchaseId} {
       allow get: if isValidId(purchaseId) && isActiveFamilyMember(existing().familyId);
 
-      allow list: if isVerifiedUser() && (
-        resource.data.memberUids is list &&
-        resource.data.memberUids.size() <= 25 &&
-        request.auth.uid in resource.data.memberUids
-      );
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
 
       allow create: if isValidId(purchaseId) && isVerifiedUser() &&
         isValidPurchase(incoming()) &&
@@ -537,11 +525,7 @@ service cloud.firestore {
     match /maintenance/{maintenanceId} {
       allow get: if isValidId(maintenanceId) && isActiveFamilyMember(existing().familyId);
 
-      allow list: if isVerifiedUser() && (
-        resource.data.memberUids is list &&
-        resource.data.memberUids.size() <= 25 &&
-        request.auth.uid in resource.data.memberUids
-      );
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
 
       allow create: if isValidId(maintenanceId) && isVerifiedUser() &&
         isValidMaintenance(incoming()) &&
@@ -574,11 +558,7 @@ service cloud.firestore {
     match /usageLogs/{usageId} {
       allow get: if isValidId(usageId) && isActiveFamilyMember(existing().familyId);
 
-      allow list: if isVerifiedUser() && (
-        resource.data.memberUids is list &&
-        resource.data.memberUids.size() <= 25 &&
-        request.auth.uid in resource.data.memberUids
-      );
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
 
       allow create: if isValidId(usageId) && isVerifiedUser() &&
         isValidUsageLog(incoming()) &&
@@ -611,11 +591,7 @@ service cloud.firestore {
     match /reminders/{reminderId} {
       allow get: if isValidId(reminderId) && isActiveFamilyMember(existing().familyId);
 
-      allow list: if isVerifiedUser() && (
-        resource.data.memberUids is list &&
-        resource.data.memberUids.size() <= 25 &&
-        request.auth.uid in resource.data.memberUids
-      );
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
 
       allow create: if isValidId(reminderId) && isVerifiedUser() &&
         isValidReminder(incoming()) &&
@@ -651,11 +627,7 @@ service cloud.firestore {
     match /attachments/{attachmentId} {
       allow get: if isValidId(attachmentId) && isActiveFamilyMember(existing().familyId);
 
-      allow list: if isVerifiedUser() && (
-        resource.data.memberUids is list &&
-        resource.data.memberUids.size() <= 25 &&
-        request.auth.uid in resource.data.memberUids
-      );
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
 
       allow create: if isValidId(attachmentId) && isVerifiedUser() &&
         isValidAttachment(incoming()) &&
@@ -674,11 +646,7 @@ service cloud.firestore {
     match /auditLogs/{logId} {
       allow get: if isValidId(logId) && isSuperAdmin(existing().familyId);
 
-      allow list: if isVerifiedUser() && (
-        resource.data.superAdminUids is list &&
-        resource.data.superAdminUids.size() <= 10 &&
-        request.auth.uid in resource.data.superAdminUids
-      );
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.superAdminUids;
 
       allow create: if isValidId(logId) && isVerifiedUser() &&
         isValidAuditLog(incoming()) &&
@@ -704,11 +672,7 @@ service cloud.firestore {
     match /systemSettings/{familyId} {
       allow get: if isValidId(familyId) && isActiveFamilyMember(familyId);
 
-      allow list: if isVerifiedUser() && (
-        resource.data.memberUids is list &&
-        resource.data.memberUids.size() <= 25 &&
-        request.auth.uid in resource.data.memberUids
-      );
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
 
       allow create: if isValidId(familyId) && isVerifiedUser() &&
         isValidSystemSetting(incoming(), familyId) &&

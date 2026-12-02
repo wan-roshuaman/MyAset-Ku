@@ -17,6 +17,8 @@ import {
 } from 'recharts';
 import {
   AlertCircle,
+  ArrowRight,
+  Bell,
   Calendar,
   Flame,
   FolderKanban,
@@ -27,6 +29,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { subscribeDashboardData, subscribeSystemSettings } from '../services/firestoreService';
+import { detectSystemAlerts } from '../services/reminderService';
 import type {
   Asset,
   Category,
@@ -161,15 +164,12 @@ export function DashboardPage() {
       .reduce((sum, m) => sum + (m.cost || 0), 0);
     const totalCurrentYearSpend = currentYearPurchase + currentYearMaintenance;
 
-    const upcomingServiceCount = maintenance.filter(
-      (m) =>
-        m.nextServiceDate &&
-        m.nextServiceDate >= todayStr &&
-        m.nextServiceDate <= serviceLimitStr
-    ).length;
+    const systemAlerts = detectSystemAlerts({ assets, maintenance, reminders, settings });
+
+    const upcomingServiceCount = systemAlerts.filter((a) => a.source === 'SERVIS').length;
 
     const overdueRemindersCount = reminders.filter(
-      (r) => r.status === 'BELUM_SELESAI' && r.dueDate < todayStr
+      (r) => r.status !== 'SELESAI' && r.dueDate < todayStr
     ).length;
 
     const expiringWarrantyCount = assets.filter(
@@ -181,6 +181,10 @@ export function DashboardPage() {
         a.warrantyExpiryDate <= warrantyLimitStr
     ).length;
 
+    const urgentReminders = reminders
+      .filter((r) => r.status !== 'SELESAI' && r.dueDate <= serviceLimitStr)
+      .slice(0, 5);
+
     return {
       activeAssetsCount,
       purchaseCount: filteredPurchases.length,
@@ -190,6 +194,10 @@ export function DashboardPage() {
       upcomingServiceCount,
       overdueRemindersCount,
       expiringWarrantyCount,
+      systemAlerts: systemAlerts.slice(0, 5),
+      urgentReminders,
+      warrantyDays,
+      serviceDays,
     };
   }, [assets, purchases, maintenance, reminders, filteredPurchases, filteredMaintenance, settings]);
 
@@ -388,13 +396,22 @@ export function DashboardPage() {
               Semua statistik di bawah dikira secara langsung daripada rekod Firestore anda. Mulakan dengan menyemak atau menambah kategori aset keluarga anda ({categories.length} kategori tersedia).
             </p>
           </div>
-          <Link
-            to="/kategori"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap self-start sm:self-auto"
-          >
-            <FolderKanban className="w-4 h-4" />
-            <span>Urus Kategori Aset</span>
-          </Link>
+          <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+            <Link
+              to="/aset"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap"
+            >
+              <Package className="w-4 h-4" />
+              <span>Daftar Aset Pertama</span>
+            </Link>
+            <Link
+              to="/kategori"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap"
+            >
+              <FolderKanban className="w-4 h-4" />
+              <span>Urus Kategori</span>
+            </Link>
+          </div>
         </div>
       )}
 
@@ -452,20 +469,26 @@ export function DashboardPage() {
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
+        <Link
+          to="/peringatan"
+          className="bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-5 transition-colors block"
+        >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Servis Akan Datang</span>
+            <span>Servis Tertunggak &amp; Akan Datang</span>
             <Wrench className="w-4 h-4 text-amber-600" />
           </div>
           <div className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
             {loading ? '—' : kpis.upcomingServiceCount}
           </div>
           <div className="mt-1 text-xs text-slate-500">
-            Dalam {settings?.serviceAlertDays ?? 14} hari akan datang
+            Dalam {kpis.serviceDays} hari akan datang
           </div>
-        </div>
+        </Link>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
+        <Link
+          to="/peringatan"
+          className="bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-5 transition-colors block"
+        >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Peringatan Tertunggak</span>
             <AlertCircle className="w-4 h-4 text-red-600" />
@@ -476,9 +499,12 @@ export function DashboardPage() {
           <div className="mt-1 text-xs text-slate-500">
             Memerlukan tindakan segera
           </div>
-        </div>
+        </Link>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5 sm:col-span-2 lg:col-span-2">
+        <Link
+          to="/peringatan"
+          className="bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-5 sm:col-span-2 lg:col-span-2 transition-colors block"
+        >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Waranti Hampir Tamat</span>
             <ShieldCheck className="w-4 h-4 text-amber-600" />
@@ -487,10 +513,96 @@ export function DashboardPage() {
             {loading ? '—' : kpis.expiringWarrantyCount}
           </div>
           <div className="mt-1 text-xs text-slate-500">
-            Aset dengan tempoh tamat waranti dalam {settings?.warrantyAlertDays ?? 30} hari
+            Aset dengan tempoh tamat waranti dalam {kpis.warrantyDays} hari
           </div>
-        </div>
+        </Link>
       </section>
+
+      {/* Amaran Segera & Pautan Laporan */}
+      {!loading && (kpis.systemAlerts.length > 0 || kpis.urgentReminders.length > 0) && (
+        <section
+          aria-label="Amaran Penyelenggaraan, Waranti dan Peringatan"
+          className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+        >
+          <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Bell className="w-4 h-4 text-amber-600" />
+              <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                Amaran Penyelenggaraan, Waranti &amp; Peringatan Segera
+              </h3>
+            </div>
+            <div className="flex items-center gap-4 text-xs">
+              <Link
+                to="/peringatan"
+                className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline"
+              >
+                <span>Urus Semua Peringatan</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+              <Link
+                to="/laporan"
+                className="inline-flex items-center gap-1 font-semibold text-slate-700 hover:underline"
+              >
+                <span>Laporan &amp; Excel</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {kpis.urgentReminders.map((r) => {
+              const isOverdue = r.dueDate < toISODate(new Date());
+              return (
+                <div
+                  key={`rem_${r.id}`}
+                  className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <span className="font-semibold text-slate-900">{r.title}</span>
+                    <span className="text-slate-300 mx-2">·</span>
+                    <span className={isOverdue ? 'text-red-700 font-semibold' : 'text-amber-700 font-medium'}>
+                      {isOverdue ? 'Peringatan Tertunggak' : 'Peringatan Aktif'}
+                    </span>
+                  </div>
+                  <div className="font-mono text-slate-600 tabular-nums">
+                    {formatDateMY(r.dueDate)}
+                  </div>
+                </div>
+              );
+            })}
+            {kpis.systemAlerts
+              .filter((a) => !a.alreadySaved)
+              .map((a) => (
+                <div
+                  key={a.dedupeKey}
+                  className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <Link
+                      to={`/aset/${a.assetId}`}
+                      className="font-semibold text-slate-900 hover:text-emerald-700 hover:underline"
+                    >
+                      {a.title}
+                    </Link>
+                    <span className="text-slate-300 mx-2">·</span>
+                    <span
+                      className={
+                        a.severity === 'TERTUNGGAK'
+                          ? 'text-red-700 font-semibold'
+                          : 'text-amber-700 font-medium'
+                      }
+                    >
+                      {a.source === 'SERVIS' ? 'Jadual Servis' : 'Tamat Waranti'}
+                    </span>
+                  </div>
+                  <div className="font-mono text-slate-600 tabular-nums">
+                    {formatDateMY(a.dueDate)}
+                  </div>
+                </div>
+              ))}
+          </div>
+        </section>
+      )}
 
       {/* 6 Carta Analitik */}
       <section aria-label="Analisis Carta" className="grid grid-cols-1 lg:grid-cols-2 gap-6">

@@ -11,6 +11,18 @@ export const VALIDATION_LIMITS = {
   categoryCodePattern: /^[A-Z0-9_-]+$/,
   categoryDescMax: 200,
   subcategoryMaxCount: 30,
+  assetNameMax: 120,
+  assetCodeMax: 32,
+  assetBrandMax: 60,
+  assetModelMax: 80,
+  assetSerialMax: 80,
+  assetSupplierMax: 100,
+  assetLocationMax: 100,
+  assetOwnerMax: 80,
+  assetDescMax: 500,
+  assetNotesMax: 500,
+  assetMaxPhotos: 10,
+  maxImageBytes: 5 * 1024 * 1024,
 };
 
 export function formatRM(value: number | undefined | null): string {
@@ -29,6 +41,17 @@ export function formatDateMY(dateStr?: string | null): string {
   const month = String(parsed.getMonth() + 1).padStart(2, '0');
   const year = parsed.getFullYear();
   return `${day}/${month}/${year}`;
+}
+
+export function formatTimestampMY(ts?: { toDate?: () => Date } | null): string {
+  if (!ts || typeof ts.toDate !== 'function') return '-';
+  const d = ts.toDate();
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const year = d.getFullYear();
+  const hours = String(d.getHours()).padStart(2, '0');
+  const mins = String(d.getMinutes()).padStart(2, '0');
+  return `${day}/${month}/${year} ${hours}:${mins}`;
 }
 
 export function toISODate(date: Date): string {

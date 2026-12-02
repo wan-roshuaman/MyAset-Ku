@@ -12,6 +12,8 @@ const db = databaseId === '(default)' ? getFirestore(app) : getFirestore(app, da
 const USER_ID_REGEX = /^[a-zA-Z0-9_.-]{3,32}$/;
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_WINDOW_MS = 15 * 60 * 1000;
+const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === 'true';
+const FUNCTIONS_REGION = process.env.FUNCTIONS_REGION || 'asia-southeast1';
 
 interface LoginRequest {
   userId?: string;
@@ -90,7 +92,7 @@ async function requireFamilyAdmin(callerUid: string) {
  * Mengembalikan Firebase Custom Token selepas pengesahan bcrypt dan had kadar.
  */
 export const loginWithUserId = onCall<LoginRequest>(
-  { enforceAppCheck: false, region: 'asia-southeast1' },
+  { enforceAppCheck: ENFORCE_APP_CHECK, region: FUNCTIONS_REGION },
   async (request) => {
     const userId = normalizeUserId(request.data?.userId);
     const password = validatePassword(request.data?.password, 6);
@@ -98,6 +100,7 @@ export const loginWithUserId = onCall<LoginRequest>(
     const attemptRef = db.collection('loginAttempts').doc(`uid_${userId}`);
     const now = Date.now();
     const attemptSnap = await attemptRef.get();
+    let currentFailedCount = 0;
 
     if (attemptSnap.exists) {
       const attempt = attemptSnap.data()!;
@@ -109,14 +112,23 @@ export const loginWithUserId = onCall<LoginRequest>(
           'Terlalu banyak percubaan log masuk yang gagal. Sila cuba lagi selepas 15 minit.'
         );
       }
-      if (now - lastAttemptMs > LOCK_WINDOW_MS && attempt.failedCount > 0) {
-        await attemptRef.set({ failedCount: 0, lastAttemptAt: FieldValue.serverTimestamp(), lockedUntil: null });
+      if (now - lastAttemptMs > LOCK_WINDOW_MS) {
+        currentFailedCount = 0;
+        if ((attempt.failedCount ?? 0) > 0) {
+          await attemptRef.set({
+            failedCount: 0,
+            lastAttemptAt: FieldValue.serverTimestamp(),
+            lockedUntil: null,
+          });
+        }
+      } else {
+        currentFailedCount = Number(attempt.failedCount ?? 0);
       }
     }
 
     const userQuery = await db.collection('users').where('userId', '==', userId).limit(1).get();
     if (userQuery.empty) {
-      await recordFailedAttempt(attemptRef, attemptSnap.data()?.failedCount ?? 0, now);
+      await recordFailedAttempt(attemptRef, currentFailedCount, now);
       throw new HttpsError('unauthenticated', 'ID Pengguna atau kata laluan tidak sah.');
     }
 
@@ -138,7 +150,25 @@ export const loginWithUserId = onCall<LoginRequest>(
 
     const isMatch = await bcrypt.compare(password, credSnap.data()!.passwordHash);
     if (!isMatch) {
-      await recordFailedAttempt(attemptRef, attemptSnap.data()?.failedCount ?? 0, now);
+      const nextCount = await recordFailedAttempt(attemptRef, currentFailedCount, now);
+      const familySnap = await db.collection('families').doc(userData.familyId).get();
+      const ownerUid = familySnap.data()?.ownerUid || uid;
+      await db.collection('auditLogs').add({
+        familyId: userData.familyId,
+        superAdminUids: [ownerUid],
+        actorUid: uid,
+        actorUserId: userId,
+        action: nextCount >= MAX_FAILED_ATTEMPTS ? 'LOG_MASUK_DISEKAT' : 'LOG_MASUK_GAGAL',
+        targetCollection: 'users',
+        targetId: uid,
+        details:
+          nextCount >= MAX_FAILED_ATTEMPTS
+            ? `Akaun ${userId} disekat sementara (15 minit) selepas ${nextCount} percubaan gagal.`
+            : `Percubaan log masuk gagal ke atas ${userId} (${nextCount}/${MAX_FAILED_ATTEMPTS}).`,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+        createdBy: uid,
+      });
       throw new HttpsError('unauthenticated', 'ID Pengguna atau kata laluan tidak sah.');
     }
 
@@ -171,7 +201,7 @@ async function recordFailedAttempt(
   attemptRef: FirebaseFirestore.DocumentReference,
   previousCount: number,
   nowMs: number
-) {
+): Promise<number> {
   const nextCount = previousCount + 1;
   const lockedUntil =
     nextCount >= MAX_FAILED_ATTEMPTS ? Timestamp.fromMillis(nowMs + LOCK_WINDOW_MS) : null;
@@ -180,13 +210,14 @@ async function recordFailedAttempt(
     lastAttemptAt: FieldValue.serverTimestamp(),
     lockedUntil,
   });
+  return nextCount;
 }
 
 /**
  * Pendaftaran awal Super Admin pertama apabila sistem belum mempunyai pengguna.
  */
 export const bootstrapSuperAdmin = onCall<BootstrapRequest>(
-  { enforceAppCheck: false, region: 'asia-southeast1' },
+  { enforceAppCheck: ENFORCE_APP_CHECK, region: FUNCTIONS_REGION },
   async (request) => {
     const existingUsers = await db.collection('users').limit(1).get();
     if (!existingUsers.empty) {
@@ -271,7 +302,7 @@ export const bootstrapSuperAdmin = onCall<BootstrapRequest>(
  * Penciptaan akaun ahli keluarga baharu oleh pentadbir sah.
  */
 export const adminCreateUser = onCall<CreateUserRequest>(
-  { enforceAppCheck: false, region: 'asia-southeast1' },
+  { enforceAppCheck: ENFORCE_APP_CHECK, region: FUNCTIONS_REGION },
   async (request) => {
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Pengesahan diperlukan.');
@@ -366,7 +397,7 @@ export const adminCreateUser = onCall<CreateUserRequest>(
  * Tetapan semula kata laluan pengguna oleh pentadbir sah.
  */
 export const adminResetPassword = onCall<ResetPasswordRequest>(
-  { enforceAppCheck: false, region: 'asia-southeast1' },
+  { enforceAppCheck: ENFORCE_APP_CHECK, region: FUNCTIONS_REGION },
   async (request) => {
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Pengesahan diperlukan.');
@@ -417,7 +448,7 @@ export const adminResetPassword = onCall<ResetPasswordRequest>(
  * Pengaktifan atau penyahaktifan akaun pengguna oleh pentadbir sah.
  */
 export const adminUpdateUserStatus = onCall<UpdateUserStatusRequest>(
-  { enforceAppCheck: false, region: 'asia-southeast1' },
+  { enforceAppCheck: ENFORCE_APP_CHECK, region: FUNCTIONS_REGION },
   async (request) => {
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Pengesahan diperlukan.');

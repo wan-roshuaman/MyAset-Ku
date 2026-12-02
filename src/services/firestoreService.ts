@@ -17,6 +17,7 @@ import { DEFAULT_CATEGORIES } from '../constants/defaultCategories';
 import { VALIDATION_LIMITS } from '../utils/formatters';
 import type {
   Asset,
+  AuditLog,
   Category,
   Family,
   MaintenanceRecord,
@@ -657,3 +658,27 @@ export function subscribeDashboardData(
     unsubs.forEach((u) => u());
   };
 }
+
+export function subscribeAuditLogs(
+  familyId: string,
+  superAdminUid: string,
+  callback: (logs: AuditLog[]) => void
+): Unsubscribe {
+  const path = 'auditLogs';
+  const q = query(
+    collection(db, 'auditLogs'),
+    where('familyId', '==', familyId),
+    where('superAdminUids', 'array-contains', superAdminUid)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<AuditLog, 'id'>) }))
+        .sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+

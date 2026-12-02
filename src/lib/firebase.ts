@@ -23,10 +23,17 @@ const functionsRegion = import.meta.env.VITE_FUNCTIONS_REGION || 'asia-southeast
 const appCheckSiteKey =
   import.meta.env.VITE_FIREBASE_APP_CHECK_SITE_KEY || appletConfig.recaptchaSiteKey;
 
+export const isAppCheckConfigured = Boolean(appCheckSiteKey);
+export const activeFirestoreDatabaseId = firestoreDatabaseId || '(default)';
+export const activeFunctionsRegion = functionsRegion;
+
 export const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
 if (typeof window !== 'undefined' && appCheckSiteKey) {
   try {
+    if (import.meta.env.DEV && import.meta.env.VITE_APP_CHECK_DEBUG_TOKEN === 'true') {
+      (window as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean }).FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+    }
     initializeAppCheck(app, {
       provider: new ReCaptchaV3Provider(appCheckSiteKey),
       isTokenAutoRefreshEnabled: true,

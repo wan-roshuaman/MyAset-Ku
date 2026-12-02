@@ -174,3 +174,19 @@ export interface SystemSetting {
   updatedAt?: Timestamp;
   createdBy: string;
 }
+
+export interface AuditLog {
+  id: string;
+  familyId: string;
+  superAdminUids: string[];
+  actorUid: string;
+  actorUserId?: string;
+  action: string;
+  targetCollection?: string;
+  targetId?: string;
+  details?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+  createdBy: string;
+}
+
