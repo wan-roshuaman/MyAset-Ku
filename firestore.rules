@@ -1,0 +1,738 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Helpers
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && (
+        request.auth.token.firebase.sign_in_provider == 'custom' ||
+        request.auth.token.email_verified == true
+      );
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'wan.aman2022@gmail.com';
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateStr(val) {
+      return val is string && val.size() >= 8 && val.size() <= 20;
+    }
+
+    function isValidUidList(listVal, maxLen) {
+      return listVal is list && listVal.size() >= 1 && listVal.size() <= maxLen && listVal[0] is string;
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isVerifiedUser() && userDocExists() && currentUserData().status == 'AKTIF';
+    }
+
+    function isActiveFamilyMember(familyId) {
+      return isActiveUser() && currentUserData().familyId == familyId;
+    }
+
+    function isFamilyAdmin(familyId) {
+      return isActiveFamilyMember(familyId) && (
+        currentUserData().role == 'SUPER_ADMIN' ||
+        currentUserData().role == 'FAMILY_ADMIN'
+      );
+    }
+
+    function isSuperAdmin(familyId) {
+      return isActiveFamilyMember(familyId) && currentUserData().role == 'SUPER_ADMIN';
+    }
+
+    // =========================================================================
+    // Validation Blueprints
+    // =========================================================================
+    function isValidFamily(data) {
+      return data.keys().hasAll(['name', 'code', 'ownerUid', 'memberUids', 'currency', 'status', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['name', 'code', 'address', 'ownerUid', 'memberUids', 'currency', 'status', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.code is string && data.code.size() >= 3 && data.code.size() <= 32 && data.code.matches('^[A-Z0-9_\\-]+$') &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 250)) &&
+        isValidId(data.ownerUid) &&
+        isValidUidList(data.memberUids, 25) &&
+        data.currency == 'MYR' &&
+        data.status in ['AKTIF', 'TIDAK_AKTIF'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidId(data.createdBy);
+    }
+
+    function isValidUserProfile(data, uidParam) {
+      return data.keys().hasAll(['uid', 'userId', 'displayName', 'familyId', 'familyOwnerUid', 'familyAdminUids', 'role', 'status', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['uid', 'userId', 'displayName', 'familyId', 'familyOwnerUid', 'familyAdminUids', 'role', 'status', 'email', 'phone', 'relation', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.uid == uidParam &&
+        isValidId(data.uid) &&
+        data.userId is string && data.userId.size() >= 3 && data.userId.size() <= 32 && data.userId.matches('^[a-zA-Z0-9_.-]+$') &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+        isValidId(data.familyId) &&
+        isValidId(data.familyOwnerUid) &&
+        isValidUidList(data.familyAdminUids, 10) &&
+        data.role in ['SUPER_ADMIN', 'FAMILY_ADMIN', 'FAMILY_MEMBER'] &&
+        data.status in ['AKTIF', 'TIDAK_AKTIF'] &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 24)) &&
+        (!('relation' in data) || (data.relation is string && data.relation.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidId(data.createdBy);
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['familyId', 'memberUids', 'name', 'code', 'subcategories', 'isArchived', 'sortOrder', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['familyId', 'memberUids', 'name', 'code', 'description', 'icon', 'subcategories', 'isArchived', 'sortOrder', 'createdAt', 'updatedAt', 'createdBy']) &&
+        isValidId(data.familyId) &&
+        isValidUidList(data.memberUids, 25) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 24 && data.code.matches('^[A-Z0-9_\\-]+$') &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 200)) &&
+        (!('icon' in data) || (data.icon is string && data.icon.size() <= 32)) &&
+        data.subcategories is list && data.subcategories.size() <= 30 &&
+        (data.subcategories.size() == 0 || data.subcategories[0] is string) &&
+        data.isArchived is bool &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 9999 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidId(data.createdBy);
+    }
+
+    function isValidAsset(data) {
+      return data.keys().hasAll(['familyId', 'memberUids', 'assetCode', 'name', 'categoryId', 'purchasePrice', 'status', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['familyId', 'memberUids', 'assetCode', 'name', 'categoryId', 'categoryName', 'subcategory', 'brand', 'model', 'serialNumber', 'purchaseDate', 'purchasePrice', 'warrantyStartDate', 'warrantyExpiryDate', 'supplier', 'location', 'ownerName', 'description', 'notes', 'photoUrls', 'status', 'createdAt', 'updatedAt', 'createdBy']) &&
+        isValidId(data.familyId) &&
+        isValidUidList(data.memberUids, 25) &&
+        data.assetCode is string && data.assetCode.size() >= 3 && data.assetCode.size() <= 32 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        isValidId(data.categoryId) &&
+        (!('categoryName' in data) || (data.categoryName is string && data.categoryName.size() <= 60)) &&
+        (!('subcategory' in data) || (data.subcategory is string && data.subcategory.size() <= 60)) &&
+        (!('brand' in data) || (data.brand is string && data.brand.size() <= 60)) &&
+        (!('model' in data) || (data.model is string && data.model.size() <= 80)) &&
+        (!('serialNumber' in data) || (data.serialNumber is string && data.serialNumber.size() <= 80)) &&
+        (!('purchaseDate' in data) || isValidDateStr(data.purchaseDate)) &&
+        data.purchasePrice is number && data.purchasePrice >= 0 &&
+        (!('warrantyStartDate' in data) || isValidDateStr(data.warrantyStartDate)) &&
+        (!('warrantyExpiryDate' in data) || isValidDateStr(data.warrantyExpiryDate)) &&
+        (!('supplier' in data) || (data.supplier is string && data.supplier.size() <= 100)) &&
+        (!('location' in data) || (data.location is string && data.location.size() <= 100)) &&
+        (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 80)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('photoUrls' in data) || (data.photoUrls is list && data.photoUrls.size() <= 10 && (data.photoUrls.size() == 0 || data.photoUrls[0] is string))) &&
+        data.status in ['Aktif', 'Tidak aktif', 'Dalam pembaikan', 'Dilupuskan', 'Diarkibkan'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidId(data.createdBy);
+    }
+
+    function isValidPurchase(data) {
+      return data.keys().hasAll(['familyId', 'memberUids', 'purchaseCode', 'itemName', 'purchaseDate', 'quantity', 'unitPrice', 'totalPrice', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['familyId', 'memberUids', 'purchaseCode', 'assetId', 'categoryId', 'itemName', 'purchaseDate', 'quantity', 'unitPrice', 'totalPrice', 'supplier', 'paymentMethod', 'warrantyMonths', 'receiptNumber', 'receiptUrl', 'notes', 'createdAt', 'updatedAt', 'createdBy']) &&
+        isValidId(data.familyId) &&
+        isValidUidList(data.memberUids, 25) &&
+        data.purchaseCode is string && data.purchaseCode.size() >= 3 && data.purchaseCode.size() <= 32 &&
+        (!('assetId' in data) || (data.assetId is string && data.assetId.size() <= 128)) &&
+        (!('categoryId' in data) || (data.categoryId is string && data.categoryId.size() <= 128)) &&
+        data.itemName is string && data.itemName.size() >= 2 && data.itemName.size() <= 120 &&
+        isValidDateStr(data.purchaseDate) &&
+        data.quantity is number && data.quantity > 0 &&
+        data.unitPrice is number && data.unitPrice >= 0 &&
+        data.totalPrice is number && data.totalPrice >= 0 &&
+        (!('supplier' in data) || (data.supplier is string && data.supplier.size() <= 100)) &&
+        (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 40)) &&
+        (!('warrantyMonths' in data) || (data.warrantyMonths is number && data.warrantyMonths >= 0)) &&
+        (!('receiptNumber' in data) || (data.receiptNumber is string && data.receiptNumber.size() <= 60)) &&
+        (!('receiptUrl' in data) || (data.receiptUrl is string && data.receiptUrl.size() <= 500)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidId(data.createdBy);
+    }
+
+    function isValidMaintenance(data) {
+      return data.keys().hasAll(['familyId', 'memberUids', 'maintenanceCode', 'assetId', 'maintenanceDate', 'maintenanceType', 'cost', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['familyId', 'memberUids', 'maintenanceCode', 'assetId', 'maintenanceDate', 'maintenanceType', 'description', 'partsReplaced', 'serviceProvider', 'cost', 'odometer', 'nextServiceDate', 'nextServiceOdometer', 'receiptUrl', 'notes', 'createdAt', 'updatedAt', 'createdBy']) &&
+        isValidId(data.familyId) &&
+        isValidUidList(data.memberUids, 25) &&
+        data.maintenanceCode is string && data.maintenanceCode.size() >= 3 && data.maintenanceCode.size() <= 32 &&
+        isValidId(data.assetId) &&
+        isValidDateStr(data.maintenanceDate) &&
+        data.maintenanceType is string && data.maintenanceType.size() >= 2 && data.maintenanceType.size() <= 60 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+        (!('partsReplaced' in data) || (data.partsReplaced is string && data.partsReplaced.size() <= 300)) &&
+        (!('serviceProvider' in data) || (data.serviceProvider is string && data.serviceProvider.size() <= 100)) &&
+        data.cost is number && data.cost >= 0 &&
+        (!('odometer' in data) || (data.odometer is number && data.odometer >= 0)) &&
+        (!('nextServiceDate' in data) || isValidDateStr(data.nextServiceDate)) &&
+        (!('nextServiceOdometer' in data) || (data.nextServiceOdometer is number && data.nextServiceOdometer >= 0)) &&
+        (!('receiptUrl' in data) || (data.receiptUrl is string && data.receiptUrl.size() <= 500)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidId(data.createdBy);
+    }
+
+    function isValidUsageLog(data) {
+      return data.keys().hasAll(['familyId', 'memberUids', 'assetId', 'usageType', 'usageDate', 'quantity', 'unit', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['familyId', 'memberUids', 'assetId', 'usageType', 'usageDate', 'replacedDate', 'quantity', 'unit', 'cost', 'odometer', 'durationDays', 'notes', 'createdAt', 'updatedAt', 'createdBy']) &&
+        isValidId(data.familyId) &&
+        isValidUidList(data.memberUids, 25) &&
+        isValidId(data.assetId) &&
+        data.usageType in ['GAS_LPG', 'KENDERAAN', 'PERALATAN', 'LAIN'] &&
+        isValidDateStr(data.usageDate) &&
+        (!('replacedDate' in data) || isValidDateStr(data.replacedDate)) &&
+        data.quantity is number && data.quantity >= 0 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 32 &&
+        (!('cost' in data) || (data.cost is number && data.cost >= 0)) &&
+        (!('odometer' in data) || (data.odometer is number && data.odometer >= 0)) &&
+        (!('durationDays' in data) || (data.durationDays is number && data.durationDays >= 0)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidId(data.createdBy);
+    }
+
+    function isValidReminder(data) {
+      return data.keys().hasAll(['familyId', 'memberUids', 'title', 'dueDate', 'priority', 'status', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['familyId', 'memberUids', 'assetId', 'title', 'description', 'dueDate', 'priority', 'status', 'dedupeKey', 'createdAt', 'updatedAt', 'createdBy']) &&
+        isValidId(data.familyId) &&
+        isValidUidList(data.memberUids, 25) &&
+        (!('assetId' in data) || (data.assetId is string && data.assetId.size() <= 128)) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        isValidDateStr(data.dueDate) &&
+        data.priority in ['RENDAH', 'SEDERHANA', 'TINGGI'] &&
+        data.status in ['BELUM_SELESAI', 'SELESAI', 'DITUNDA'] &&
+        (!('dedupeKey' in data) || (data.dedupeKey is string && data.dedupeKey.size() <= 120)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidId(data.createdBy);
+    }
+
+    function isValidAttachment(data) {
+      return data.keys().hasAll(['familyId', 'memberUids', 'entityType', 'entityId', 'fileName', 'storagePath', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['familyId', 'memberUids', 'entityType', 'entityId', 'fileName', 'storagePath', 'contentType', 'sizeBytes', 'createdAt', 'updatedAt', 'createdBy']) &&
+        isValidId(data.familyId) &&
+        isValidUidList(data.memberUids, 25) &&
+        data.entityType in ['ASSET', 'PURCHASE', 'MAINTENANCE'] &&
+        isValidId(data.entityId) &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160 &&
+        data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 300 &&
+        (!('contentType' in data) || (data.contentType is string && data.contentType.size() <= 80)) &&
+        (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 10485760)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidId(data.createdBy);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['familyId', 'superAdminUids', 'actorUid', 'action', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['familyId', 'superAdminUids', 'actorUid', 'actorUserId', 'action', 'targetCollection', 'targetId', 'details', 'createdAt', 'updatedAt', 'createdBy']) &&
+        isValidId(data.familyId) &&
+        isValidUidList(data.superAdminUids, 10) &&
+        isValidId(data.actorUid) &&
+        (!('actorUserId' in data) || (data.actorUserId is string && data.actorUserId.size() <= 40)) &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+        (!('targetCollection' in data) || (data.targetCollection is string && data.targetCollection.size() <= 60)) &&
+        (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 128)) &&
+        (!('details' in data) || (data.details is string && data.details.size() <= 400)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidId(data.createdBy);
+    }
+
+    function isValidSystemSetting(data, familyIdParam) {
+      return data.keys().hasAll(['familyId', 'memberUids', 'warrantyAlertDays', 'serviceAlertDays', 'enableAuditTrail', 'defaultDateFormat', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['familyId', 'memberUids', 'warrantyAlertDays', 'serviceAlertDays', 'enableAuditTrail', 'defaultDateFormat', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.familyId == familyIdParam &&
+        isValidId(data.familyId) &&
+        isValidUidList(data.memberUids, 25) &&
+        data.warrantyAlertDays is number && data.warrantyAlertDays >= 1 && data.warrantyAlertDays <= 365 &&
+        data.serviceAlertDays is number && data.serviceAlertDays >= 1 && data.serviceAlertDays <= 365 &&
+        data.enableAuditTrail is bool &&
+        data.defaultDateFormat == 'DD/MM/YYYY' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidId(data.createdBy);
+    }
+
+    // =========================================================================
+    // Server-Only Locked Collections
+    // =========================================================================
+    match /userCredentials/{credId} {
+      allow read, write: if false;
+    }
+
+    match /loginAttempts/{attemptId} {
+      allow read, write: if false;
+    }
+
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // =========================================================================
+    // Families Collection
+    // =========================================================================
+    match /families/{familyId} {
+      allow get: if isValidId(familyId) && isVerifiedUser() && (
+        isActiveFamilyMember(familyId) ||
+        existing().ownerUid == request.auth.uid
+      );
+
+      allow list: if isVerifiedUser() && (
+        resource.data.ownerUid == request.auth.uid ||
+        (resource.data.memberUids is list && resource.data.memberUids.size() <= 25 && request.auth.uid in resource.data.memberUids)
+      );
+
+      allow create: if isValidId(familyId) && isVerifiedUser() &&
+        isValidFamily(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdBy == request.auth.uid &&
+        request.auth.uid in incoming().memberUids &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isValidId(familyId) && isVerifiedUser() &&
+        isValidFamily(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().updatedAt == request.time &&
+        (
+          (isFamilyAdmin(familyId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'status', 'memberUids', 'updatedAt'])) ||
+          (isBootstrappedAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'status', 'memberUids', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Users Collection
+    // =========================================================================
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isVerifiedUser() && (
+        request.auth.uid == uid ||
+        isFamilyAdmin(existing().familyId) ||
+        isBootstrappedAdmin()
+      );
+
+      allow list: if isVerifiedUser() && (
+        resource.data.uid == request.auth.uid ||
+        resource.data.familyOwnerUid == request.auth.uid ||
+        (resource.data.familyAdminUids is list && resource.data.familyAdminUids.size() <= 10 && request.auth.uid in resource.data.familyAdminUids) ||
+        isBootstrappedAdmin()
+      );
+
+      allow create: if isValidId(uid) && isVerifiedUser() &&
+        isValidUserProfile(incoming(), uid) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            uid == request.auth.uid &&
+            incoming().role == 'SUPER_ADMIN' &&
+            incoming().status == 'AKTIF' &&
+            incoming().familyOwnerUid == request.auth.uid &&
+            request.auth.uid in incoming().familyAdminUids &&
+            existsAfter(/databases/$(database)/documents/families/$(incoming().familyId)) &&
+            getAfter(/databases/$(database)/documents/families/$(incoming().familyId)).data.ownerUid == request.auth.uid
+          ) ||
+          (
+            uid == request.auth.uid &&
+            isBootstrappedAdmin() &&
+            incoming().status == 'AKTIF'
+          ) ||
+          (
+            isFamilyAdmin(incoming().familyId) &&
+            exists(/databases/$(database)/documents/families/$(incoming().familyId)) &&
+            incoming().familyOwnerUid == get(/databases/$(database)/documents/families/$(incoming().familyId)).data.ownerUid &&
+            (incoming().role != 'SUPER_ADMIN' || isSuperAdmin(incoming().familyId))
+          )
+        );
+
+      allow update: if isValidId(uid) && isVerifiedUser() &&
+        isValidUserProfile(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().familyId == existing().familyId &&
+        incoming().familyOwnerUid == existing().familyOwnerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isFamilyAdmin(existing().familyId) &&
+            (incoming().role != 'SUPER_ADMIN' || isSuperAdmin(existing().familyId)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'familyAdminUids', 'email', 'phone', 'relation', 'updatedAt'])
+          ) ||
+          (
+            request.auth.uid == uid &&
+            existing().status == 'AKTIF' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'relation', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Categories Collection
+    // =========================================================================
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && isActiveFamilyMember(existing().familyId);
+
+      allow list: if isVerifiedUser() && (
+        resource.data.memberUids is list &&
+        resource.data.memberUids.size() <= 25 &&
+        request.auth.uid in resource.data.memberUids
+      );
+
+      allow create: if isValidId(categoryId) && isVerifiedUser() &&
+        isValidCategory(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isFamilyAdmin(incoming().familyId) ||
+          (
+            existsAfter(/databases/$(database)/documents/families/$(incoming().familyId)) &&
+            getAfter(/databases/$(database)/documents/families/$(incoming().familyId)).data.ownerUid == request.auth.uid
+          )
+        );
+
+      allow update: if isValidId(categoryId) && isVerifiedUser() &&
+        isValidCategory(incoming()) &&
+        isFamilyAdmin(existing().familyId) &&
+        incoming().familyId == existing().familyId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'description', 'icon', 'subcategories', 'isArchived', 'sortOrder', 'memberUids', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Assets Collection
+    // =========================================================================
+    match /assets/{assetId} {
+      allow get: if isValidId(assetId) && isActiveFamilyMember(existing().familyId);
+
+      allow list: if isVerifiedUser() && (
+        resource.data.memberUids is list &&
+        resource.data.memberUids.size() <= 25 &&
+        request.auth.uid in resource.data.memberUids
+      );
+
+      allow create: if isValidId(assetId) && isVerifiedUser() &&
+        isValidAsset(incoming()) &&
+        isActiveFamilyMember(incoming().familyId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/categories/$(incoming().categoryId)) &&
+        get(/databases/$(database)/documents/categories/$(incoming().categoryId)).data.familyId == incoming().familyId;
+
+      allow update: if isValidId(assetId) && isVerifiedUser() &&
+        isValidAsset(incoming()) &&
+        isActiveFamilyMember(existing().familyId) &&
+        incoming().familyId == existing().familyId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isFamilyAdmin(existing().familyId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'categoryId', 'categoryName', 'subcategory', 'brand', 'model', 'serialNumber', 'purchaseDate', 'purchasePrice', 'warrantyStartDate', 'warrantyExpiryDate', 'supplier', 'location', 'ownerName', 'description', 'notes', 'photoUrls', 'status', 'memberUids', 'updatedAt'])
+          ) ||
+          (
+            existing().status != 'Diarkibkan' &&
+            existing().status != 'Dilupuskan' &&
+            incoming().status != 'Diarkibkan' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'categoryId', 'categoryName', 'subcategory', 'brand', 'model', 'serialNumber', 'purchaseDate', 'purchasePrice', 'warrantyStartDate', 'warrantyExpiryDate', 'supplier', 'location', 'ownerName', 'description', 'notes', 'photoUrls', 'status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Purchases Collection
+    // =========================================================================
+    match /purchases/{purchaseId} {
+      allow get: if isValidId(purchaseId) && isActiveFamilyMember(existing().familyId);
+
+      allow list: if isVerifiedUser() && (
+        resource.data.memberUids is list &&
+        resource.data.memberUids.size() <= 25 &&
+        request.auth.uid in resource.data.memberUids
+      );
+
+      allow create: if isValidId(purchaseId) && isVerifiedUser() &&
+        isValidPurchase(incoming()) &&
+        isActiveFamilyMember(incoming().familyId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (!('assetId' in incoming()) || incoming().assetId == '' || (
+          exists(/databases/$(database)/documents/assets/$(incoming().assetId)) &&
+          get(/databases/$(database)/documents/assets/$(incoming().assetId)).data.familyId == incoming().familyId
+        ));
+
+      allow update: if isValidId(purchaseId) && isVerifiedUser() &&
+        isValidPurchase(incoming()) &&
+        isActiveFamilyMember(existing().familyId) &&
+        incoming().familyId == existing().familyId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().updatedAt == request.time &&
+        (
+          isFamilyAdmin(existing().familyId) ||
+          existing().createdBy == request.auth.uid
+        ) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['assetId', 'categoryId', 'itemName', 'purchaseDate', 'quantity', 'unitPrice', 'totalPrice', 'supplier', 'paymentMethod', 'warrantyMonths', 'receiptNumber', 'receiptUrl', 'notes', 'memberUids', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Maintenance Collection
+    // =========================================================================
+    match /maintenance/{maintenanceId} {
+      allow get: if isValidId(maintenanceId) && isActiveFamilyMember(existing().familyId);
+
+      allow list: if isVerifiedUser() && (
+        resource.data.memberUids is list &&
+        resource.data.memberUids.size() <= 25 &&
+        request.auth.uid in resource.data.memberUids
+      );
+
+      allow create: if isValidId(maintenanceId) && isVerifiedUser() &&
+        isValidMaintenance(incoming()) &&
+        isActiveFamilyMember(incoming().familyId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/assets/$(incoming().assetId)) &&
+        get(/databases/$(database)/documents/assets/$(incoming().assetId)).data.familyId == incoming().familyId;
+
+      allow update: if isValidId(maintenanceId) && isVerifiedUser() &&
+        isValidMaintenance(incoming()) &&
+        isActiveFamilyMember(existing().familyId) &&
+        incoming().familyId == existing().familyId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().updatedAt == request.time &&
+        (
+          isFamilyAdmin(existing().familyId) ||
+          existing().createdBy == request.auth.uid
+        ) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['maintenanceDate', 'maintenanceType', 'description', 'partsReplaced', 'serviceProvider', 'cost', 'odometer', 'nextServiceDate', 'nextServiceOdometer', 'receiptUrl', 'notes', 'memberUids', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Usage Logs Collection
+    // =========================================================================
+    match /usageLogs/{usageId} {
+      allow get: if isValidId(usageId) && isActiveFamilyMember(existing().familyId);
+
+      allow list: if isVerifiedUser() && (
+        resource.data.memberUids is list &&
+        resource.data.memberUids.size() <= 25 &&
+        request.auth.uid in resource.data.memberUids
+      );
+
+      allow create: if isValidId(usageId) && isVerifiedUser() &&
+        isValidUsageLog(incoming()) &&
+        isActiveFamilyMember(incoming().familyId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/assets/$(incoming().assetId)) &&
+        get(/databases/$(database)/documents/assets/$(incoming().assetId)).data.familyId == incoming().familyId;
+
+      allow update: if isValidId(usageId) && isVerifiedUser() &&
+        isValidUsageLog(incoming()) &&
+        isActiveFamilyMember(existing().familyId) &&
+        incoming().familyId == existing().familyId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().updatedAt == request.time &&
+        (
+          isFamilyAdmin(existing().familyId) ||
+          existing().createdBy == request.auth.uid
+        ) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['usageDate', 'replacedDate', 'quantity', 'unit', 'cost', 'odometer', 'durationDays', 'notes', 'memberUids', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Reminders Collection
+    // =========================================================================
+    match /reminders/{reminderId} {
+      allow get: if isValidId(reminderId) && isActiveFamilyMember(existing().familyId);
+
+      allow list: if isVerifiedUser() && (
+        resource.data.memberUids is list &&
+        resource.data.memberUids.size() <= 25 &&
+        request.auth.uid in resource.data.memberUids
+      );
+
+      allow create: if isValidId(reminderId) && isVerifiedUser() &&
+        isValidReminder(incoming()) &&
+        isActiveFamilyMember(incoming().familyId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(reminderId) && isVerifiedUser() &&
+        isValidReminder(incoming()) &&
+        isActiveFamilyMember(existing().familyId) &&
+        incoming().familyId == existing().familyId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isFamilyAdmin(existing().familyId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['assetId', 'title', 'description', 'dueDate', 'priority', 'status', 'memberUids', 'updatedAt'])
+          ) ||
+          (
+            existing().status != 'SELESAI' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['dueDate', 'status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Attachments Collection
+    // =========================================================================
+    match /attachments/{attachmentId} {
+      allow get: if isValidId(attachmentId) && isActiveFamilyMember(existing().familyId);
+
+      allow list: if isVerifiedUser() && (
+        resource.data.memberUids is list &&
+        resource.data.memberUids.size() <= 25 &&
+        request.auth.uid in resource.data.memberUids
+      );
+
+      allow create: if isValidId(attachmentId) && isVerifiedUser() &&
+        isValidAttachment(incoming()) &&
+        isActiveFamilyMember(incoming().familyId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidId(attachmentId) && isFamilyAdmin(existing().familyId);
+    }
+
+    // =========================================================================
+    // Audit Logs Collection (Append-Only, Super Admin Read-Only)
+    // =========================================================================
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isSuperAdmin(existing().familyId);
+
+      allow list: if isVerifiedUser() && (
+        resource.data.superAdminUids is list &&
+        resource.data.superAdminUids.size() <= 10 &&
+        request.auth.uid in resource.data.superAdminUids
+      );
+
+      allow create: if isValidId(logId) && isVerifiedUser() &&
+        isValidAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isActiveFamilyMember(incoming().familyId) ||
+          (
+            existsAfter(/databases/$(database)/documents/families/$(incoming().familyId)) &&
+            getAfter(/databases/$(database)/documents/families/$(incoming().familyId)).data.ownerUid == request.auth.uid
+          )
+        );
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // System Settings Collection
+    // =========================================================================
+    match /systemSettings/{familyId} {
+      allow get: if isValidId(familyId) && isActiveFamilyMember(familyId);
+
+      allow list: if isVerifiedUser() && (
+        resource.data.memberUids is list &&
+        resource.data.memberUids.size() <= 25 &&
+        request.auth.uid in resource.data.memberUids
+      );
+
+      allow create: if isValidId(familyId) && isVerifiedUser() &&
+        isValidSystemSetting(incoming(), familyId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isFamilyAdmin(familyId) ||
+          (
+            existsAfter(/databases/$(database)/documents/families/$(familyId)) &&
+            getAfter(/databases/$(database)/documents/families/$(familyId)).data.ownerUid == request.auth.uid
+          )
+        );
+
+      allow update: if isValidId(familyId) && isVerifiedUser() &&
+        isValidSystemSetting(incoming(), familyId) &&
+        isFamilyAdmin(familyId) &&
+        incoming().familyId == existing().familyId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['warrantyAlertDays', 'serviceAlertDays', 'enableAuditTrail', 'defaultDateFormat', 'memberUids', 'updatedAt']);
+
+      allow delete: if false;
+    }
+  }
+}

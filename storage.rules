@@ -1,0 +1,23 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    match /families/{familyId}/{entityType}/{entityId}/{fileName} {
+      allow read: if request.auth != null &&
+        (request.auth.token.firebase.sign_in_provider == 'custom' || request.auth.token.email_verified == true) &&
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.familyId == familyId &&
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.status == 'AKTIF';
+
+      allow write: if request.auth != null &&
+        (request.auth.token.firebase.sign_in_provider == 'custom' || request.auth.token.email_verified == true) &&
+        entityType in ['assets', 'purchases', 'maintenance'] &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*|application/pdf') &&
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.familyId == familyId &&
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.status == 'AKTIF';
+    }
+  }
+}

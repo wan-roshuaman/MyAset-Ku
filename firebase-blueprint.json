@@ -1,0 +1,788 @@
+{
+  "entities": {
+    "Family": {
+      "title": "Family",
+      "description": "Profil keluarga utama yang mengasingkan semua rekod aset dan ahli.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Nama keluarga"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_-]+$",
+          "description": "Kod rujukan keluarga unik"
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 250,
+          "description": "Alamat kediaman utama"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "UID ketua atau pentadbir utama keluarga"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["MYR"],
+          "description": "Mata wang rasmi (RM / MYR)"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["AKTIF", "TIDAK_AKTIF"],
+          "description": "Status akaun keluarga"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Tarikh ciptaan rekod"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Tarikh kemas kini terakhir"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "UID pencipta"
+        }
+      },
+      "required": ["name", "code", "ownerUid", "currency", "status", "createdAt", "updatedAt", "createdBy"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna ahli keluarga dengan ID Pengguna dan peranan.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "UID Firebase Auth"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_.-]+$",
+          "description": "ID Pengguna unik untuk log masuk"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Nama penuh ahli keluarga"
+        },
+        "familyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "ID keluarga pengguna"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["SUPER_ADMIN", "FAMILY_ADMIN", "FAMILY_MEMBER"],
+          "description": "Peranan capaian sistem"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["AKTIF", "TIDAK_AKTIF"],
+          "description": "Status keaktifan akaun"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "E-mel pilihan pengguna"
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Nombor telefon pilihan"
+        },
+        "relation": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Hubungan dalam keluarga"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        }
+      },
+      "required": ["uid", "userId", "displayName", "familyId", "role", "status", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Kategori dan senarai subkategori aset keluarga.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Nama kategori"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9_-]+$",
+          "description": "Kod ringkas kategori"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "subcategories": {
+          "type": "array",
+          "description": "Senarai subkategori terhad sehingga 30 item"
+        },
+        "isArchived": {
+          "type": "boolean"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        }
+      },
+      "required": ["familyId", "name", "code", "subcategories", "isArchived", "sortOrder", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Asset": {
+      "title": "Asset",
+      "description": "Rekod aset keluarga.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "assetCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "categoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "categoryName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "subcategory": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "brand": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "serialNumber": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "purchaseDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "purchasePrice": {
+          "type": "number"
+        },
+        "warrantyStartDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "warrantyExpiryDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "supplier": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "photoUrls": {
+          "type": "array"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Aktif", "Tidak aktif", "Dalam pembaikan", "Dilupuskan", "Diarkibkan"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        }
+      },
+      "required": ["familyId", "assetCode", "name", "categoryId", "purchasePrice", "status", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Rekod pembelian aset atau barangan keluarga.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "purchaseCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32
+        },
+        "assetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "categoryId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "itemName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "purchaseDate": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "unitPrice": {
+          "type": "number"
+        },
+        "totalPrice": {
+          "type": "number"
+        },
+        "supplier": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "paymentMethod": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "warrantyMonths": {
+          "type": "number"
+        },
+        "receiptNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "receiptUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        }
+      },
+      "required": ["familyId", "purchaseCode", "itemName", "purchaseDate", "quantity", "unitPrice", "totalPrice", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Maintenance": {
+      "title": "Maintenance",
+      "description": "Rekod servis dan penyelenggaraan aset.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "maintenanceCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32
+        },
+        "assetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "maintenanceDate": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "maintenanceType": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "partsReplaced": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "serviceProvider": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "cost": {
+          "type": "number"
+        },
+        "odometer": {
+          "type": "number"
+        },
+        "nextServiceDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "nextServiceOdometer": {
+          "type": "number"
+        },
+        "receiptUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        }
+      },
+      "required": ["familyId", "maintenanceCode", "assetId", "maintenanceDate", "maintenanceType", "cost", "createdAt", "updatedAt", "createdBy"]
+    },
+    "UsageLog": {
+      "title": "UsageLog",
+      "description": "Rekod penggunaan aset termasuk tong gas LPG, kenderaan dan peralatan rumah.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "assetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "usageType": {
+          "type": "string",
+          "enum": ["GAS_LPG", "KENDERAAN", "PERALATAN", "LAIN"]
+        },
+        "usageDate": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "replacedDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "cost": {
+          "type": "number"
+        },
+        "odometer": {
+          "type": "number"
+        },
+        "durationDays": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        }
+      },
+      "required": ["familyId", "assetId", "usageType", "usageDate", "quantity", "unit", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Reminder": {
+      "title": "Reminder",
+      "description": "Peringatan servis, tamat waranti dan penggantian aset.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "assetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "dueDate": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["RENDAH", "SEDERHANA", "TINGGI"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["BELUM_SELESAI", "SELESAI", "DITUNDA"]
+        },
+        "dedupeKey": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        }
+      },
+      "required": ["familyId", "title", "dueDate", "priority", "status", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Attachment": {
+      "title": "Attachment",
+      "description": "Metadata lampiran fail gambar atau resit dalam Firebase Storage.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "entityType": {
+          "type": "string",
+          "enum": ["ASSET", "PURCHASE", "MAINTENANCE"]
+        },
+        "entityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "storagePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "contentType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        }
+      },
+      "required": ["familyId", "entityType", "entityId", "fileName", "storagePath", "createdAt", "updatedAt", "createdBy"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Rekod jejak audit aktiviti pengguna dan pentadbir.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actorUserId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "action": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "targetCollection": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "targetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        }
+      },
+      "required": ["familyId", "actorUid", "action", "createdAt", "updatedAt", "createdBy"]
+    },
+    "SystemSetting": {
+      "title": "SystemSetting",
+      "description": "Tetapan sistem dan peringatan peringkat keluarga.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "warrantyAlertDays": {
+          "type": "number"
+        },
+        "serviceAlertDays": {
+          "type": "number"
+        },
+        "enableAuditTrail": {
+          "type": "boolean"
+        },
+        "defaultDateFormat": {
+          "type": "string",
+          "enum": ["DD/MM/YYYY"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        }
+      },
+      "required": ["familyId", "warrantyAlertDays", "serviceAlertDays", "enableAuditTrail", "defaultDateFormat", "createdAt", "updatedAt", "createdBy"]
+    }
+  },
+  "firestore": {
+    "/families/{familyId}": {
+      "schema": { "$ref": "#/entities/Family" },
+      "description": "Profil keluarga dan tetapan asas."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil pengguna ahli keluarga dan peranan."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Kategori dan subkategori aset mengikut keluarga."
+    },
+    "/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/Asset" },
+      "description": "Inventori aset keluarga."
+    },
+    "/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/Purchase" },
+      "description": "Rekod transaksi pembelian."
+    },
+    "/maintenance/{maintenanceId}": {
+      "schema": { "$ref": "#/entities/Maintenance" },
+      "description": "Rekod servis dan penyelenggaraan aset."
+    },
+    "/usageLogs/{usageId}": {
+      "schema": { "$ref": "#/entities/UsageLog" },
+      "description": "Rekod penggunaan aset dan tong gas."
+    },
+    "/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/Reminder" },
+      "description": "Senarai peringatan penyelenggaraan dan waranti."
+    },
+    "/attachments/{attachmentId}": {
+      "schema": { "$ref": "#/entities/Attachment" },
+      "description": "Metadata fail lampiran."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Rekod audit keselamatan (bacaan pentadbir sahaja)."
+    },
+    "/systemSettings/{familyId}": {
+      "schema": { "$ref": "#/entities/SystemSetting" },
+      "description": "Tetapan sistem bagi setiap keluarga."
+    }
+  }
+}

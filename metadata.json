@@ -1,0 +1,6 @@
+{
+  "name": "MyAset-Ku",
+  "description": "Sistem Pengurusan Aset, Pembelian, Penggunaan dan Penyelenggaraan Keluarga",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
