@@ -1,31 +1,49 @@
-import React, { useEffect, useState } from 'react';
-import { KeyRound, UserPlus, Users, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Edit3, KeyRound, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { SortableTh, toggleSort, type SortState } from '../components/SortableTh';
 import { useAuth } from '../contexts/AuthContext';
 import {
   callAdminCreateUser,
   callAdminResetPassword,
-  callAdminUpdateUserStatus,
+  deleteOrphanUserRecord,
+  deleteUserProfileRecord,
   subscribeFamilyUsers,
   updateUserRoleOrDetails,
 } from '../services/firestoreService';
 import type { RecordStatus, UserProfile, UserRole } from '../types';
 import { roleLabel, statusLabel } from '../utils/formatters';
 
+type UserSortKey = 'userId' | 'displayName' | 'relation' | 'role' | 'status';
+
+const DEFAULT_RELATIONS = ['Suami', 'Isteri', 'Anak', 'Bapa', 'Ibu', 'Penjaga', 'Ahli Keluarga', 'Lain-lain'];
+
 export function UsersPage() {
   const { family, profile } = useAuth();
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [sortState, setSortState] = useState<SortState<UserSortKey>>({
+    key: 'displayName',
+    dir: 'asc',
+  });
 
   const [createOpen, setCreateOpen] = useState(false);
   const [userId, setUserId] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [password, setPassword] = useState('');
+  const [password, setPassword] = useState('12345678');
   const [role, setRole] = useState<UserRole>('FAMILY_MEMBER');
   const [relation, setRelation] = useState('Ahli Keluarga');
+  const [relationOptions, setRelationOptions] = useState<string[]>(DEFAULT_RELATIONS);
   const [phone, setPhone] = useState('');
 
   const [resetTarget, setResetTarget] = useState<UserProfile | null>(null);
   const [newPassword, setNewPassword] = useState('');
+
+  const [editUserTarget, setEditUserTarget] = useState<UserProfile | null>(null);
+  const [editDisplayName, setEditDisplayName] = useState('');
+  const [editRelation, setEditRelation] = useState('');
+  const [editRole, setEditRole] = useState<UserRole>('FAMILY_MEMBER');
+  const [editStatus, setEditStatus] = useState<RecordStatus>('AKTIF');
+  const [editPhone, setEditPhone] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -42,24 +60,52 @@ export function UsersPage() {
     return () => unsub();
   }, [family, profile]);
 
+  const sortedUsers = useMemo(() => {
+    const dir = sortState.dir === 'asc' ? 1 : -1;
+    return [...users].sort((a, b) => {
+      switch (sortState.key) {
+        case 'userId':
+          return a.userId.localeCompare(b.userId, 'ms') * dir;
+        case 'relation':
+          return (a.relation || '').localeCompare(b.relation || '', 'ms') * dir;
+        case 'role':
+          return roleLabel(a.role).localeCompare(roleLabel(b.role), 'ms') * dir;
+        case 'status':
+          return statusLabel(a.status).localeCompare(statusLabel(b.status), 'ms') * dir;
+        case 'displayName':
+        default:
+          return a.displayName.localeCompare(b.displayName, 'ms') * dir;
+      }
+    });
+  }, [users, sortState]);
+
+  const handleSort = (key: UserSortKey) => {
+    setSortState((prev) => toggleSort(prev, key, 'asc'));
+  };
+
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
     setSubmitting(true);
     try {
+      const cleanId = userId.trim().toLowerCase();
       await callAdminCreateUser({
-        userId,
+        userId: cleanId,
         displayName,
         password,
         role,
         relation,
         phone,
       });
-      setFeedback({ type: 'success', message: `Akaun "${userId}" berjaya dicipta.` });
+      setFeedback({
+        type: 'success',
+        message: `Akaun "${cleanId}" berjaya dicipta dan boleh terus log masuk menggunakan ID Pengguna serta kata laluan.`,
+      });
       setCreateOpen(false);
       setUserId('');
       setDisplayName('');
       setPassword('');
+      setPhone('');
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -76,10 +122,10 @@ export function UsersPage() {
     setFeedback(null);
     setSubmitting(true);
     try {
-      await callAdminResetPassword(resetTarget.uid, newPassword);
+      await callAdminResetPassword(resetTarget.uid, newPassword, resetTarget.userId);
       setFeedback({
         type: 'success',
-        message: `Kata laluan untuk ${resetTarget.userId} berjaya ditetapkan semula.`,
+        message: `Kata laluan untuk ${resetTarget.userId} berjaya dikemas kini.`,
       });
       setResetTarget(null);
       setNewPassword('');
@@ -93,25 +139,63 @@ export function UsersPage() {
     }
   };
 
+  const handleOpenEdit = (u: UserProfile) => {
+    setEditUserTarget(u);
+    setEditDisplayName(u.displayName);
+    setEditRelation(u.relation || 'Ahli Keluarga');
+    setEditRole(u.role);
+    setEditStatus(u.status);
+    setEditPhone(u.phone || '');
+  };
+
+  const handleSaveEditUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editUserTarget || !profile) return;
+    setFeedback(null);
+    setSubmitting(true);
+    try {
+      await updateUserRoleOrDetails(
+        editUserTarget,
+        {
+          displayName: editDisplayName,
+          role: editRole,
+          status: editStatus,
+          relation: editRelation,
+          phone: editPhone,
+        },
+        profile
+      );
+      setFeedback({
+        type: 'success',
+        message: `Maklumat pengguna "${editUserTarget.userId}" berjaya dikemas kini.`,
+      });
+      setEditUserTarget(null);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Gagal mengemas kini maklumat pengguna.',
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleToggleStatus = async (target: UserProfile) => {
     if (!profile || target.uid === profile.uid) return;
     const nextStatus: RecordStatus = target.status === 'AKTIF' ? 'TIDAK_AKTIF' : 'AKTIF';
     setFeedback(null);
     try {
-      await callAdminUpdateUserStatus(target.uid, nextStatus).catch(async () => {
-        // Sandaran Firestore terus apabila Cloud Functions belum diaktifkan pada pelan permulaan
-        await updateUserRoleOrDetails(
-          target,
-          {
-            displayName: target.displayName,
-            role: target.role,
-            status: nextStatus,
-            relation: target.relation,
-            phone: target.phone,
-          },
-          profile
-        );
-      });
+      await updateUserRoleOrDetails(
+        target,
+        {
+          displayName: target.displayName,
+          role: target.role,
+          status: nextStatus,
+          relation: target.relation,
+          phone: target.phone,
+        },
+        profile
+      );
       setFeedback({
         type: 'success',
         message: `Status ${target.displayName} ditukar kepada ${statusLabel(nextStatus)}.`,
@@ -124,13 +208,34 @@ export function UsersPage() {
     }
   };
 
+  const handleDeleteUser = async (target: UserProfile) => {
+    if (!profile || target.role === 'SUPER_ADMIN' || target.uid === profile.uid) return;
+    setFeedback(null);
+    try {
+      if (target.uid.startsWith('usr_')) {
+        await deleteOrphanUserRecord(target, profile);
+      } else {
+        await deleteUserProfileRecord(target, profile);
+      }
+      setFeedback({
+        type: 'success',
+        message: `Akaun pengguna "${target.userId}" telah berjaya dipadam.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Gagal memadam akaun pengguna.',
+      });
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="font-display text-xl font-bold text-slate-900">Pengurusan Pengguna</h2>
           <p className="text-sm text-slate-600 mt-0.5">
-            Urus akaun ahli keluarga, peranan capaian, status keaktifan dan tetapan semula kata laluan.
+            Urus akaun ahli keluarga, peranan capaian, status keaktifan dan kelayakan log masuk ID Pengguna.
           </p>
         </div>
 
@@ -154,11 +259,33 @@ export function UsersPage() {
           }`}
         >
           <span>{feedback.message}</span>
-          <button type="button" onClick={() => setFeedback(null)}>
+          <button type="button" onClick={() => setFeedback(null)} aria-label="Tutup mesej">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
+
+      {/* KPI Flashcards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+        <div className="bg-gradient-to-br from-indigo-600 to-blue-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-indigo-100">Jumlah Ahli Keluarga</div>
+          <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
+            {users.length}
+          </div>
+        </div>
+        <div className="bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-purple-100">Pentadbir Keluarga</div>
+          <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
+            {users.filter((u) => u.role === 'SUPER_ADMIN' || u.role === 'FAMILY_ADMIN').length}
+          </div>
+        </div>
+        <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-emerald-100">Ahli Aktif</div>
+          <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
+            {users.filter((u) => u.status === 'AKTIF').length}
+          </div>
+        </div>
+      </div>
 
       {loading ? (
         <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
@@ -176,90 +303,157 @@ export function UsersPage() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="py-3 px-4">ID Pengguna</th>
-                  <th className="py-3 px-4">Nama Penuh</th>
-                  <th className="py-3 px-4">Hubungan</th>
-                  <th className="py-3 px-4">Peranan</th>
-                  <th className="py-3 px-4">Status</th>
+                  <SortableTh label="ID Pengguna" sortKey="userId" currentSort={sortState} onSort={handleSort} />
+                  <SortableTh label="Nama Penuh" sortKey="displayName" currentSort={sortState} onSort={handleSort} />
+                  <th className="py-3 px-4">Kata Laluan</th>
+                  <SortableTh label="Hubungan" sortKey="relation" currentSort={sortState} onSort={handleSort} />
+                  <SortableTh label="Peranan" sortKey="role" currentSort={sortState} onSort={handleSort} />
+                  <SortableTh label="Status" sortKey="status" currentSort={sortState} onSort={handleSort} />
                   <th className="py-3 px-4 text-right">Tindakan</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {users.map((u) => (
-                  <tr key={u.uid} className="hover:bg-slate-50/70">
-                    <td className="py-3 px-4 font-mono text-xs text-slate-800">{u.userId}</td>
-                    <td className="py-3 px-4 font-medium text-slate-900">{u.displayName}</td>
-                    <td className="py-3 px-4 text-slate-600 text-xs">{u.relation || '-'}</td>
-                    <td className="py-3 px-4 text-xs text-slate-700">{roleLabel(u.role)}</td>
-                    <td className="py-3 px-4 text-xs font-medium">
-                      <span className={u.status === 'AKTIF' ? 'text-emerald-700' : 'text-red-600'}>
-                        {statusLabel(u.status)}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-right space-x-2">
-                      <button
-                        type="button"
-                        onClick={() => setResetTarget(u)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        <KeyRound className="w-3.5 h-3.5" />
-                        <span>Kata Laluan</span>
-                      </button>
-                      {u.uid !== profile?.uid && (isSuperAdmin || u.role !== 'SUPER_ADMIN') && (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleStatus(u)}
-                          className="px-2.5 py-1.5 rounded-md border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          {u.status === 'AKTIF' ? 'Nyahaktif' : 'Aktifkan'}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {sortedUsers.map((u) => {
+                  const isLegacyOrphan = u.uid.startsWith('usr_');
+                  return (
+                    <tr key={u.uid} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-4 font-mono text-xs text-slate-800">
+                        <div>{u.userId}</div>
+                        {isLegacyOrphan && (
+                          <div className="text-[11px] font-sans text-amber-700 font-medium mt-0.5">
+                            Tiada kredensial log masuk · Perlu daftar semula
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 font-medium text-slate-900">{u.displayName}</td>
+                      <td className="py-3 px-4 font-mono text-xs text-slate-700">
+                        {u.tempPassword || '••••••••'}
+                      </td>
+                      <td className="py-3 px-4 text-slate-600 text-xs">{u.relation || '-'}</td>
+                      <td className="py-3 px-4 text-xs text-slate-700">{roleLabel(u.role)}</td>
+                      <td className="py-3 px-4 text-xs font-medium">
+                        <span className={u.status === 'AKTIF' ? 'text-emerald-700' : 'text-red-600'}>
+                          {statusLabel(u.status)}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
+                        {isLegacyOrphan ? (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteUser(u)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Padam</span>
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEdit(u)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Sunting</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setResetTarget(u)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              <KeyRound className="w-3.5 h-3.5" />
+                              <span>Reset Password</span>
+                            </button>
+                            {u.uid !== profile?.uid && u.role !== 'SUPER_ADMIN' && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteUser(u)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Padam</span>
+                              </button>
+                            )}
+                            {u.uid !== profile?.uid && (isSuperAdmin || u.role !== 'SUPER_ADMIN') && (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleStatus(u)}
+                                className="px-2.5 py-1.5 rounded-md border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              >
+                                {u.status === 'AKTIF' ? 'Nyahaktif' : 'Aktifkan'}
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
 
           {/* Kad Mudah Alih */}
           <div className="md:hidden space-y-3">
-            {users.map((u) => (
-              <div key={u.uid} className="bg-white border border-slate-200 rounded-xl p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="font-semibold text-sm text-slate-900">{u.displayName}</div>
-                    <div className="text-xs text-slate-500 mt-0.5 font-mono">
-                      {u.userId} · {roleLabel(u.role)}
+            {sortedUsers.map((u) => {
+              const isLegacyOrphan = u.uid.startsWith('usr_');
+              return (
+                <div key={u.uid} className="bg-white border border-slate-200 rounded-xl p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-semibold text-sm text-slate-900">{u.displayName}</div>
+                      <div className="text-xs text-slate-500 mt-0.5 font-mono">
+                        {u.userId} · {roleLabel(u.role)}
+                      </div>
+                      {isLegacyOrphan && (
+                        <div className="text-[11px] text-amber-700 font-medium mt-1">
+                          Tiada kredensial log masuk · Perlu daftar semula
+                        </div>
+                      )}
                     </div>
-                  </div>
-                  <span
-                    className={`text-xs font-semibold ${
-                      u.status === 'AKTIF' ? 'text-emerald-700' : 'text-red-600'
-                    }`}
-                  >
-                    {statusLabel(u.status)}
-                  </span>
-                </div>
-                <div className="mt-3 pt-3 border-t border-slate-100 flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setResetTarget(u)}
-                    className="flex-1 py-2 px-3 rounded-lg border border-slate-200 text-xs font-medium text-slate-700"
-                  >
-                    Tetap Semula Kata Laluan
-                  </button>
-                  {u.uid !== profile?.uid && (
-                    <button
-                      type="button"
-                      onClick={() => handleToggleStatus(u)}
-                      className="py-2 px-3 rounded-lg border border-slate-200 text-xs font-medium text-slate-700"
+                    <span
+                      className={`text-xs font-semibold ${
+                        u.status === 'AKTIF' ? 'text-emerald-700' : 'text-red-600'
+                      }`}
                     >
-                      {u.status === 'AKTIF' ? 'Nyahaktif' : 'Aktifkan'}
-                    </button>
-                  )}
+                      {statusLabel(u.status)}
+                    </span>
+                  </div>
+                  <div className="mt-3 pt-3 border-t border-slate-100 flex items-center gap-2">
+                    {isLegacyOrphan ? (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteUser(u)}
+                        className="flex-1 py-2 px-3 rounded-lg border border-red-200 text-xs font-medium text-red-700"
+                      >
+                        Padam
+                      </button>
+                    ) : (
+                      <>
+                        {u.uid === profile?.uid && (
+                          <button
+                            type="button"
+                            onClick={() => setResetTarget(u)}
+                            className="flex-1 py-2 px-3 rounded-lg border border-slate-200 text-xs font-medium text-slate-700"
+                          >
+                            Tukar Kata Laluan
+                          </button>
+                        )}
+                        {u.uid !== profile?.uid && (isSuperAdmin || u.role !== 'SUPER_ADMIN') && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleStatus(u)}
+                            className="flex-1 py-2 px-3 rounded-lg border border-slate-200 text-xs font-medium text-slate-700"
+                          >
+                            {u.status === 'AKTIF' ? 'Nyahaktif' : 'Aktifkan'}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </>
       )}
@@ -312,13 +506,34 @@ export function UsersPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Hubungan</label>
-                  <input
-                    type="text"
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-slate-700">Hubungan</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const custom = prompt('Masukkan hubungan baharu:');
+                        if (custom && custom.trim()) {
+                          const trimmed = custom.trim();
+                          if (!relationOptions.includes(trimmed)) {
+                            setRelationOptions([...relationOptions, trimmed]);
+                            setRelation(trimmed);
+                          }
+                        }
+                      }}
+                      className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                    >
+                      + Tambah
+                    </button>
+                  </div>
+                  <select
                     value={relation}
                     onChange={(e) => setRelation(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-                  />
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
+                  >
+                    {relationOptions.map((r) => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                  </select>
                 </div>
               </div>
               <div>
@@ -402,6 +617,97 @@ export function UsersPage() {
                   className="px-4 py-2 rounded-lg bg-[#0F172A] text-white text-xs font-semibold"
                 >
                   {submitting ? 'Menyimpan...' : 'Simpan Kata Laluan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Modal Sunting Pengguna */}
+      {editUserTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <h3 className="font-display text-base font-bold text-slate-900">
+                Sunting Pengguna: {editUserTarget.userId}
+              </h3>
+              <button type="button" onClick={() => setEditUserTarget(null)}>
+                <X className="w-5 h-5 text-slate-400" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditUser} className="mt-4 space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Penuh</label>
+                <input
+                  type="text"
+                  value={editDisplayName}
+                  onChange={(e) => setEditDisplayName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  required
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Peranan</label>
+                  <select
+                    value={editRole}
+                    onChange={(e) => setEditRole(e.target.value as UserRole)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="FAMILY_MEMBER">Ahli Keluarga</option>
+                    <option value="FAMILY_ADMIN">Pentadbir Keluarga</option>
+                    {isSuperAdmin && <option value="SUPER_ADMIN">Super Admin</option>}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Hubungan</label>
+                  <select
+                    value={editRelation}
+                    onChange={(e) => setEditRelation(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
+                  >
+                    {relationOptions.map((r) => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Status</label>
+                  <select
+                    value={editStatus}
+                    onChange={(e) => setEditStatus(e.target.value as RecordStatus)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="AKTIF">Aktif</option>
+                    <option value="TIDAK_AKTIF">Tidak Aktif</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">No. Telefon</label>
+                  <input
+                    type="text"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="pt-3 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditUserTarget(null)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                >
+                  {submitting ? 'Menyimpan...' : 'Simpan Perubahan'}
                 </button>
               </div>
             </form>

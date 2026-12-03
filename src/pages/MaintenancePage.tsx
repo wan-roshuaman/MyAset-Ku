@@ -15,6 +15,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { SortableTh, toggleSort, type SortState } from '../components/SortableTh';
 import { useAuth } from '../contexts/AuthContext';
 import { subscribeAssets } from '../services/assetService';
 import { subscribeCategories } from '../services/firestoreService';
@@ -26,6 +27,8 @@ import {
 } from '../services/transactionService';
 import type { Asset, Category, MaintenanceRecord } from '../types';
 import { formatDateMY, formatRM, toISODate, VALIDATION_LIMITS } from '../utils/formatters';
+
+type MaintSortKey = 'maintenanceDate' | 'maintenanceType' | 'serviceProvider' | 'odometer' | 'cost';
 
 const PRESET_SERVICE_TYPES = [
   'Tukar minyak enjin / minyak hitam',
@@ -59,7 +62,10 @@ export function MaintenancePage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [assetFilter, setAssetFilter] = useState('SEMUA');
   const [yearFilter, setYearFilter] = useState('SEMUA');
-  const [sortOrder, setSortOrder] = useState<'TERBARU' | 'TERLAMA'>('TERBARU');
+  const [maintSort, setMaintSort] = useState<SortState<MaintSortKey>>({
+    key: 'maintenanceDate',
+    dir: 'desc',
+  });
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -215,15 +221,43 @@ export function MaintenancePage() {
       );
     });
 
+    const dir = maintSort.dir === 'asc' ? 1 : -1;
     return list.sort((a, b) => {
-      const cmp = (a.maintenanceDate || '').localeCompare(b.maintenanceDate || '');
-      return sortOrder === 'TERBARU' ? -cmp : cmp;
+      switch (maintSort.key) {
+        case 'maintenanceType': {
+          const cmp = a.maintenanceType.localeCompare(b.maintenanceType, 'ms');
+          if (cmp !== 0) return cmp * dir;
+          return (assetMap.get(a.assetId)?.name || '').localeCompare(assetMap.get(b.assetId)?.name || '', 'ms') * dir;
+        }
+        case 'serviceProvider':
+          return (a.serviceProvider || a.partsReplaced || '').localeCompare(
+            b.serviceProvider || b.partsReplaced || '',
+            'ms'
+          ) * dir;
+        case 'odometer':
+          return ((a.odometer ?? -1) - (b.odometer ?? -1)) * dir;
+        case 'cost':
+          return ((a.cost || 0) - (b.cost || 0)) * dir;
+        case 'maintenanceDate':
+        default: {
+          const cmp = (a.maintenanceDate || '').localeCompare(b.maintenanceDate || '');
+          if (cmp !== 0) return cmp * dir;
+          return a.maintenanceCode.localeCompare(b.maintenanceCode, 'ms') * dir;
+        }
+      }
     });
-  }, [records, activeTab, assetFilter, yearFilter, searchTerm, sortOrder, assetMap, vehicleCategoryIds]);
+  }, [records, activeTab, assetFilter, yearFilter, searchTerm, maintSort, assetMap, vehicleCategoryIds]);
+
+  const sortOrderDropdownValue: 'TERBARU' | 'TERLAMA' | 'CUSTOM' =
+    maintSort.key === 'maintenanceDate'
+      ? maintSort.dir === 'desc'
+        ? 'TERBARU'
+        : 'TERLAMA'
+      : 'CUSTOM';
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeTab, assetFilter, yearFilter, searchTerm, sortOrder, pageSize]);
+  }, [activeTab, assetFilter, yearFilter, searchTerm, maintSort, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -456,30 +490,30 @@ export function MaintenancePage() {
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Jumlah Kos Penyelenggaraan</div>
-          <div className="font-mono text-xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-purple-100">Jumlah Kos Penyelenggaraan</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {formatRM(summary.totalCost)}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Jumlah Rekod Servis</div>
-          <div className="font-mono text-xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-blue-100">Jumlah Rekod Servis</div>
+          <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
             {summary.totalCount}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Servis Kenderaan &amp; Motosikal</div>
-          <div className="font-mono text-xl font-bold text-emerald-700 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-emerald-100">Servis Kenderaan &amp; Motosikal</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {formatRM(summary.vehicleCost)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+          <div className="text-[11px] text-emerald-100/90 mt-0.5 tabular-nums">
             {summary.vehicleCount} rekod servis
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Jadual Servis Akan Datang</div>
-          <div className="font-mono text-xl font-bold text-amber-700 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-amber-100">Jadual Servis Akan Datang</div>
+          <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
             {summary.upcomingCount}
           </div>
         </div>
@@ -656,12 +690,23 @@ export function MaintenancePage() {
           <div className="md:col-span-2">
             <select
               aria-label="Susunan kronologi"
-              value={sortOrder}
-              onChange={(e) => setSortOrder(e.target.value as 'TERBARU' | 'TERLAMA')}
+              value={sortOrderDropdownValue}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === 'TERBARU' || v === 'TERLAMA') {
+                  setMaintSort({
+                    key: 'maintenanceDate',
+                    dir: v === 'TERBARU' ? 'desc' : 'asc',
+                  });
+                }
+              }}
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 min-h-[44px]"
             >
               <option value="TERBARU">Tarikh: Terkini dahulu</option>
               <option value="TERLAMA">Tarikh: Terawal dahulu</option>
+              <option value="CUSTOM" disabled hidden>
+                Susunan Lajur Jadual
+              </option>
             </select>
           </div>
         </div>
@@ -717,11 +762,37 @@ export function MaintenancePage() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                  <th className="py-3 px-4">Tarikh &amp; Kod</th>
-                  <th className="py-3 px-4">Aset &amp; Jenis Servis</th>
-                  <th className="py-3 px-4">Alat Ganti &amp; Bengkel</th>
-                  <th className="py-3 px-4">Odometer &amp; Servis Seterusnya</th>
-                  <th className="py-3 px-4 text-right">Kos (RM)</th>
+                  <SortableTh
+                    label="Tarikh & Kod"
+                    sortKey="maintenanceDate"
+                    currentSort={maintSort}
+                    onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
+                  />
+                  <SortableTh
+                    label="Aset & Jenis Servis"
+                    sortKey="maintenanceType"
+                    currentSort={maintSort}
+                    onSort={(k) => setMaintSort((prev) => toggleSort(prev, k))}
+                  />
+                  <SortableTh
+                    label="Alat Ganti & Bengkel"
+                    sortKey="serviceProvider"
+                    currentSort={maintSort}
+                    onSort={(k) => setMaintSort((prev) => toggleSort(prev, k))}
+                  />
+                  <SortableTh
+                    label="Odometer & Servis Seterusnya"
+                    sortKey="odometer"
+                    currentSort={maintSort}
+                    onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
+                  />
+                  <SortableTh
+                    label="Kos (RM)"
+                    sortKey="cost"
+                    align="right"
+                    currentSort={maintSort}
+                    onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
+                  />
                   <th className="py-3 px-4">Resit</th>
                   <th className="py-3 px-4 text-right">Tindakan</th>
                 </tr>

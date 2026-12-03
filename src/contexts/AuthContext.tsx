@@ -1,18 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
-  GoogleAuthProvider,
   onAuthStateChanged,
-  signInWithCustomToken,
-  signInWithPopup,
   signOut,
   type User,
 } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import {
-  callBootstrapSuperAdmin,
-  callLoginWithUserId,
   fetchFamily,
   fetchUserProfile,
+  loginDirectWithUserId,
 } from '../services/firestoreService';
 import type { Family, UserProfile } from '../types';
 
@@ -25,14 +21,6 @@ interface AuthContextValue {
   authError: string | null;
   clearAuthError: () => void;
   loginWithUserId: (userId: string, password: string) => Promise<void>;
-  bootstrapAdmin: (payload: {
-    familyName: string;
-    familyCode: string;
-    userId: string;
-    displayName: string;
-    password: string;
-  }) => Promise<void>;
-  loginWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -99,27 +87,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const loginWithUserId = async (userId: string, password: string) => {
     setAuthError(null);
-    const { customToken } = await callLoginWithUserId(userId, password);
-    await signInWithCustomToken(auth, customToken);
-  };
-
-  const bootstrapAdmin = async (payload: {
-    familyName: string;
-    familyCode: string;
-    userId: string;
-    displayName: string;
-    password: string;
-  }) => {
-    setAuthError(null);
-    const { customToken } = await callBootstrapSuperAdmin(payload);
-    await signInWithCustomToken(auth, customToken);
-  };
-
-  const loginWithGoogle = async () => {
-    setAuthError(null);
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
-    await signInWithPopup(auth, provider);
+    await loginDirectWithUserId(userId, password);
   };
 
   const logout = async () => {
@@ -147,8 +115,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         authError,
         clearAuthError: () => setAuthError(null),
         loginWithUserId,
-        bootstrapAdmin,
-        loginWithGoogle,
         logout,
         refreshProfile,
       }}

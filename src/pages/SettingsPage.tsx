@@ -5,19 +5,21 @@ import {
   ChevronRight,
   Download,
   FileCheck2,
+  KeyRound,
   Save,
   Search,
   ShieldCheck,
   Users,
 } from 'lucide-react';
+import { SortableTh, toggleSort, type SortState } from '../components/SortableTh';
 import { useAuth } from '../contexts/AuthContext';
 import {
   activeFirestoreDatabaseId,
-  activeFunctionsRegion,
   isAppCheckConfigured,
 } from '../lib/firebase';
 import { exportSingleSheetWorkbook } from '../services/exportService';
 import {
+  changeOwnPassword,
   subscribeAuditLogs,
   subscribeSystemSettings,
   updateFamilyProfile,
@@ -27,6 +29,7 @@ import type { AuditLog } from '../types';
 import { formatTimestampMY, VALIDATION_LIMITS } from '../utils/formatters';
 
 type AdminTab = 'TETAPAN' | 'LOG_AUDIT';
+type AuditLogSortKey = 'createdAt' | 'actor' | 'action' | 'collection';
 
 export function SettingsPage() {
   const { family, profile, refreshProfile } = useAuth();
@@ -43,6 +46,9 @@ export function SettingsPage() {
 
   const [savingFamily, setSavingFamily] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [ownNewPassword, setOwnNewPassword] = useState('');
+  const [ownConfirmPassword, setOwnConfirmPassword] = useState('');
+  const [savingOwnPassword, setSavingOwnPassword] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Audit Logs state (SUPER_ADMIN only)
@@ -51,6 +57,10 @@ export function SettingsPage() {
   const [logSearch, setLogSearch] = useState('');
   const [actionFilter, setActionFilter] = useState('SEMUA');
   const [collectionFilter, setCollectionFilter] = useState('SEMUA');
+  const [logSort, setLogSort] = useState<SortState<AuditLogSortKey>>({
+    key: 'createdAt',
+    dir: 'desc',
+  });
   const [logPage, setLogPage] = useState(1);
   const [logPageSize, setLogPageSize] = useState(15);
 
@@ -117,16 +127,72 @@ export function SettingsPage() {
     });
   }, [auditLogs, actionFilter, collectionFilter, logSearch]);
 
+  const sortedLogs = useMemo(() => {
+    const dir = logSort.dir === 'asc' ? 1 : -1;
+    return [...filteredLogs].sort((a, b) => {
+      switch (logSort.key) {
+        case 'actor':
+          return (
+            (a.actorUserId || a.actorUid).localeCompare(b.actorUserId || b.actorUid, 'ms') * dir
+          );
+        case 'action':
+          return a.action.localeCompare(b.action, 'ms') * dir;
+        case 'collection':
+          return (a.targetCollection || '').localeCompare(b.targetCollection || '', 'ms') * dir;
+        case 'createdAt':
+        default: {
+          const aSec = a.createdAt?.seconds ?? 0;
+          const bSec = b.createdAt?.seconds ?? 0;
+          return (aSec - bSec) * dir;
+        }
+      }
+    });
+  }, [filteredLogs, logSort]);
+
   useEffect(() => {
     setLogPage(1);
-  }, [logSearch, actionFilter, collectionFilter, logPageSize]);
+  }, [logSearch, actionFilter, collectionFilter, logPageSize, logSort]);
 
-  const totalLogPages = Math.max(1, Math.ceil(filteredLogs.length / logPageSize));
+  const totalLogPages = Math.max(1, Math.ceil(sortedLogs.length / logPageSize));
   const safeLogPage = Math.min(logPage, totalLogPages);
   const paginatedLogs = useMemo(() => {
     const start = (safeLogPage - 1) * logPageSize;
-    return filteredLogs.slice(start, start + logPageSize);
-  }, [filteredLogs, safeLogPage, logPageSize]);
+    return sortedLogs.slice(start, start + logPageSize);
+  }, [sortedLogs, safeLogPage, logPageSize]);
+
+  const handleSaveOwnPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile) return;
+    setMessage(null);
+    if (ownNewPassword.length < 8) {
+      setMessage({ type: 'error', text: 'Kata laluan baharu mestilah sekurang-kurangnya 8 aksara.' });
+      return;
+    }
+    if (ownNewPassword !== ownConfirmPassword) {
+      setMessage({ type: 'error', text: 'Pengesahan kata laluan tidak sepadan.' });
+      return;
+    }
+    setSavingOwnPassword(true);
+    try {
+      const res = await changeOwnPassword(ownNewPassword, profile.userId);
+      setOwnNewPassword('');
+      setOwnConfirmPassword('');
+      setMessage({
+        type: 'success',
+        text:
+          res.method === 'linked'
+            ? `Kata laluan berjaya dipautkan untuk ID Pengguna "${profile.userId}". Anda kini boleh log masuk terus dengan ID Pengguna ini.`
+            : `Kata laluan untuk ID Pengguna "${profile.userId}" berjaya dikemas kini.`,
+      });
+    } catch (err) {
+      setMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mengemas kini kata laluan akaun anda.',
+      });
+    } finally {
+      setSavingOwnPassword(false);
+    }
+  };
 
   const handleSaveFamily = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -179,7 +245,7 @@ export function SettingsPage() {
     exportSingleSheetWorkbook({
       sheetName: 'Log_Audit_Sistem',
       fileNamePrefix: 'Log_Audit_MyAsetKu',
-      rows: filteredLogs.map((l) => ({
+      rows: sortedLogs.map((l) => ({
         Masa: formatTimestampMY(l.createdAt),
         Pelaku: l.actorUserId || l.actorUid,
         Tindakan: l.action,
@@ -384,6 +450,80 @@ export function SettingsPage() {
             </form>
           </div>
 
+          {/* Akses Log Masuk & Kata Laluan Saya */}
+          <form
+            onSubmit={handleSaveOwnPassword}
+            className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+          >
+            <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
+              <KeyRound className="w-4 h-4 text-emerald-700" />
+              <div>
+                <h3 className="font-display text-sm font-bold text-slate-900">
+                  Akses Log Masuk &amp; Kata Laluan Saya
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Tetapkan atau tukar kata laluan untuk log masuk terus menggunakan ID Pengguna{' '}
+                  <span className="font-mono font-semibold text-slate-800">{profile.userId}</span>.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  ID Pengguna Semasa
+                </label>
+                <input
+                  type="text"
+                  value={profile.userId}
+                  disabled
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-200 bg-slate-100 text-slate-700 text-sm font-mono min-h-[44px]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Kata Laluan Baharu (min. 8 aksara)
+                </label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  value={ownNewPassword}
+                  onChange={(e) => setOwnNewPassword(e.target.value)}
+                  placeholder="Sekurang-kurangnya 8 aksara"
+                  required
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm min-h-[44px]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Sahkan Kata Laluan Baharu
+                </label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  value={ownConfirmPassword}
+                  onChange={(e) => setOwnConfirmPassword(e.target.value)}
+                  placeholder="Ulang kata laluan baharu"
+                  required
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm min-h-[44px]"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingOwnPassword}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold min-h-[44px]"
+            >
+              <KeyRound className="w-4 h-4" />
+              <span>{savingOwnPassword ? 'Mengemaskini...' : 'Simpan Kata Laluan Saya'}</span>
+            </button>
+          </form>
+
           {/* Ringkasan Konfigurasi Keselamatan & Infrastruktur */}
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
             <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
@@ -407,9 +547,9 @@ export function SettingsPage() {
                 </dd>
               </div>
               <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-                <dt className="text-slate-500">Wilayah Cloud Functions</dt>
-                <dd className="font-mono font-semibold text-slate-900 mt-1">
-                  {activeFunctionsRegion}
+                <dt className="text-slate-500">Pengesahan Log Masuk</dt>
+                <dd className="font-semibold text-slate-900 mt-1">
+                  ID Pengguna &amp; Kata Laluan Terus
                 </dd>
               </div>
               <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
@@ -505,10 +645,30 @@ export function SettingsPage() {
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                      <th className="py-3 px-4">Tarikh &amp; Masa</th>
-                      <th className="py-3 px-4">Pelaku</th>
-                      <th className="py-3 px-4">Tindakan</th>
-                      <th className="py-3 px-4">Koleksi</th>
+                      <SortableTh
+                        label="Tarikh & Masa"
+                        sortKey="createdAt"
+                        currentSort={logSort}
+                        onSort={(k) => setLogSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
+                      <SortableTh
+                        label="Pelaku"
+                        sortKey="actor"
+                        currentSort={logSort}
+                        onSort={(k) => setLogSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Tindakan"
+                        sortKey="action"
+                        currentSort={logSort}
+                        onSort={(k) => setLogSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Koleksi"
+                        sortKey="collection"
+                        currentSort={logSort}
+                        onSort={(k) => setLogSort((prev) => toggleSort(prev, k))}
+                      />
                       <th className="py-3 px-4">Perincian</th>
                     </tr>
                   </thead>

@@ -17,7 +17,12 @@ service cloud.firestore {
     function isVerifiedUser() {
       return isSignedIn() && (
         request.auth.token.firebase.sign_in_provider == 'custom' ||
-        request.auth.token.email_verified == true
+        request.auth.token.email_verified == true ||
+        (
+          request.auth.token.firebase.sign_in_provider == 'password' &&
+          request.auth.token.email is string &&
+          request.auth.token.email.matches('^[a-zA-Z0-9_.-]+@myasetku\\.local$')
+        )
       );
     }
 
@@ -408,7 +413,10 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if false;
+      allow delete: if isValidId(uid) && isVerifiedUser() &&
+        isFamilyAdmin(existing().familyId) &&
+        uid.matches('^usr_.*$') &&
+        uid != request.auth.uid;
     }
 
     // =========================================================================

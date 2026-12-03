@@ -9,6 +9,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout } from './components/Layout';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { AuthProvider } from './contexts/AuthContext';
+import { AdminRecoveryPage } from './pages/AdminRecoveryPage';
 import { FamilySetupPage } from './pages/FamilySetupPage';
 import { LoginPage } from './pages/LoginPage';
 
@@ -62,6 +63,7 @@ export default function App() {
           <Suspense fallback={<PageLoadingFallback />}>
             <Routes>
               <Route path="/log-masuk" element={<LoginPage />} />
+              <Route path="/pemulihan-pentadbir" element={<AdminRecoveryPage />} />
               <Route path="/persediaan-keluarga" element={<FamilySetupPage />} />
 
               <Route

@@ -19,6 +19,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
+import { SortableTh, toggleSort, type SortState } from '../components/SortableTh';
 import { useAuth } from '../contexts/AuthContext';
 import { subscribeAssets } from '../services/assetService';
 import {
@@ -30,6 +31,8 @@ import {
 } from '../services/transactionService';
 import type { Asset, UsageLog, UsageType } from '../types';
 import { formatDateMY, formatRM, toISODate } from '../utils/formatters';
+
+type UsageSortKey = 'usageDate' | 'assetName' | 'duration' | 'quantity' | 'odometer' | 'cost';
 
 const CONFIGURABLE_UNITS = [
   'Tong',
@@ -65,6 +68,10 @@ export function UsagePage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [lpgYear, setLpgYear] = useState(String(new Date().getFullYear()));
+  const [usageSort, setUsageSort] = useState<SortState<UsageSortKey>>({
+    key: 'usageDate',
+    dir: 'desc',
+  });
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -109,13 +116,26 @@ export function UsagePage() {
 
   const assetMap = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
 
-  const linkableAssets = useMemo(
-    () =>
-      assets
-        .filter((a) => a.status !== 'Diarkibkan')
-        .sort((a, b) => a.name.localeCompare(b.name, 'ms')),
-    [assets]
-  );
+  const linkableAssets = useMemo(() => {
+    const active = assets.filter((a) => a.status !== 'Diarkibkan');
+    if (!usageType) return active.sort((a, b) => a.name.localeCompare(b.name, 'ms'));
+
+    const filtered = active.filter((a) => {
+      const combined = `${a.categoryName || ''} ${a.name} ${a.subcategory || ''}`.toLowerCase();
+      if (usageType === 'GAS_LPG') {
+        return combined.includes('gas') || combined.includes('lpg') || combined.includes('dapur') || combined.includes('tong');
+      }
+      if (usageType === 'KENDERAAN') {
+        return combined.includes('kenderaan') || combined.includes('kereta') || combined.includes('motor') || combined.includes('vehicle') || combined.includes('car') || combined.includes('bike') || combined.includes('transport');
+      }
+      if (usageType === 'PERALATAN') {
+        return combined.includes('peralatan') || combined.includes('elektrik') || combined.includes('rumah') || combined.includes('appliance') || combined.includes('home') || combined.includes('aircond') || combined.includes('penapis') || combined.includes('peti') || combined.includes('mesin');
+      }
+      return true;
+    });
+
+    return (filtered.length > 0 ? filtered : active).sort((a, b) => a.name.localeCompare(b.name, 'ms'));
+  }, [assets, usageType]);
 
   const availableLpgYears = useMemo(() => {
     const years = new Set<string>([String(new Date().getFullYear())]);
@@ -218,16 +238,47 @@ export function UsagePage() {
     });
   }, [logs, activeTab, assetFilter, startDate, endDate, searchTerm, assetMap]);
 
+  const sortedLogs = useMemo(() => {
+    const dir = usageSort.dir === 'asc' ? 1 : -1;
+    const resolveDuration = (l: UsageLog) =>
+      l.durationDays !== undefined && l.durationDays !== null
+        ? l.durationDays
+        : (calculateDaysBetween(l.usageDate, l.replacedDate) ?? -1);
+
+    return [...filteredLogs].sort((a, b) => {
+      switch (usageSort.key) {
+        case 'assetName':
+          return (
+            (assetMap.get(a.assetId)?.name || '').localeCompare(
+              assetMap.get(b.assetId)?.name || '',
+              'ms'
+            ) * dir
+          );
+        case 'duration':
+          return (resolveDuration(a) - resolveDuration(b)) * dir;
+        case 'quantity':
+          return ((a.quantity || 0) - (b.quantity || 0)) * dir;
+        case 'odometer':
+          return ((a.odometer ?? -1) - (b.odometer ?? -1)) * dir;
+        case 'cost':
+          return ((a.cost ?? -1) - (b.cost ?? -1)) * dir;
+        case 'usageDate':
+        default:
+          return (a.usageDate || '').localeCompare(b.usageDate || '') * dir;
+      }
+    });
+  }, [filteredLogs, usageSort, assetMap]);
+
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeTab, assetFilter, startDate, endDate, searchTerm, pageSize]);
+  }, [activeTab, assetFilter, startDate, endDate, searchTerm, pageSize, usageSort]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredLogs.length / pageSize));
+  const totalPages = Math.max(1, Math.ceil(sortedLogs.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
   const paginatedLogs = useMemo(() => {
     const start = (safePage - 1) * pageSize;
-    return filteredLogs.slice(start, start + pageSize);
-  }, [filteredLogs, safePage, pageSize]);
+    return sortedLogs.slice(start, start + pageSize);
+  }, [sortedLogs, safePage, pageSize]);
 
   const filteredCostTotal = useMemo(
     () => filteredLogs.reduce((sum, l) => sum + (l.cost || 0), 0),
@@ -415,15 +466,6 @@ export function UsagePage() {
           <button
             type="button"
             disabled={linkableAssets.length === 0}
-            onClick={() => openCreateModal('GAS_LPG')}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-emerald-600 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 text-xs font-semibold whitespace-nowrap min-h-[44px]"
-          >
-            <Flame className="w-4 h-4" />
-            <span>Rekod Tong Gas LPG</span>
-          </button>
-          <button
-            type="button"
-            disabled={linkableAssets.length === 0}
             onClick={() => openCreateModal()}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap min-h-[44px]"
           >
@@ -462,44 +504,44 @@ export function UsagePage() {
 
       {/* LPG & Usage KPI Summary */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Pertukaran Gas LPG Bulan Ini</div>
-          <div className="font-mono text-xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-amber-100">Pertukaran Gas LPG Bulan Ini</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {lpgStats.monthCount} tong
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+          <div className="text-[11px] text-amber-100/90 mt-0.5 tabular-nums">
             {formatRM(lpgStats.monthSpend)} bulan semasa
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Purata Tempoh Guna LPG</div>
-          <div className="font-mono text-xl font-bold text-emerald-700 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-emerald-100">Purata Tempoh Guna LPG</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {lpgStats.avgDurationDays !== null ? `${lpgStats.avgDurationDays} hari` : '-'}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+          <div className="text-[11px] text-emerald-100/90 mt-0.5 tabular-nums">
             {lpgStats.durationSampleCount > 0
               ? `Berdasarkan ${lpgStats.durationSampleCount} kitaran lengkap`
               : 'Isi tarikh mula & tukar untuk kiraan'}
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Purata Kos / Tong LPG</div>
-          <div className="font-mono text-xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-blue-100">Purata Kos / Tong LPG</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {lpgStats.totalRecords > 0 ? formatRM(lpgStats.avgCostPerCylinder) : '-'}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+          <div className="text-[11px] text-blue-100/90 mt-0.5 tabular-nums">
             Jumlah gas: {formatRM(lpgStats.totalSpendAllTime)}
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Semua Rekod Penggunaan</div>
-          <div className="font-mono text-xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-purple-100">Semua Rekod Penggunaan</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {overallStats.totalLogs}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+          <div className="text-[11px] text-purple-100/90 mt-0.5 tabular-nums">
             Kos bulan ini: {formatRM(overallStats.monthCost)}
           </div>
         </div>
@@ -686,12 +728,45 @@ export function UsagePage() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                  <th className="py-3 px-4">Tarikh Mula / Guna</th>
-                  <th className="py-3 px-4">Aset &amp; Kategori Penggunaan</th>
-                  <th className="py-3 px-4">Tarikh Ditukar &amp; Tempoh</th>
-                  <th className="py-3 px-4 text-right">Kuantiti &amp; Unit</th>
-                  <th className="py-3 px-4 text-right">Odometer</th>
-                  <th className="py-3 px-4 text-right">Kos (RM)</th>
+                  <SortableTh
+                    label="Tarikh Mula / Guna"
+                    sortKey="usageDate"
+                    currentSort={usageSort}
+                    onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
+                  />
+                  <SortableTh
+                    label="Aset & Kategori Penggunaan"
+                    sortKey="assetName"
+                    currentSort={usageSort}
+                    onSort={(k) => setUsageSort((prev) => toggleSort(prev, k))}
+                  />
+                  <SortableTh
+                    label="Tarikh Ditukar & Tempoh"
+                    sortKey="duration"
+                    currentSort={usageSort}
+                    onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
+                  />
+                  <SortableTh
+                    label="Kuantiti & Unit"
+                    sortKey="quantity"
+                    align="right"
+                    currentSort={usageSort}
+                    onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
+                  />
+                  <SortableTh
+                    label="Odometer"
+                    sortKey="odometer"
+                    align="right"
+                    currentSort={usageSort}
+                    onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
+                  />
+                  <SortableTh
+                    label="Kos (RM)"
+                    sortKey="cost"
+                    align="right"
+                    currentSort={usageSort}
+                    onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
+                  />
                   <th className="py-3 px-4 text-right">Tindakan</th>
                 </tr>
               </thead>
@@ -927,6 +1002,14 @@ export function UsagePage() {
                       setUsageType(next);
                       if (next === 'GAS_LPG') setUnitSelect('Tong');
                       else if (next === 'KENDERAAN') setUnitSelect('Kilometer (km)');
+                      const newlyFiltered = assets.filter((a) => a.status !== 'Diarkibkan').filter((a) => {
+                        const combined = `${a.categoryName || ''} ${a.name} ${a.subcategory || ''}`.toLowerCase();
+                        if (next === 'GAS_LPG') return combined.includes('gas') || combined.includes('lpg') || combined.includes('dapur') || combined.includes('tong');
+                        if (next === 'KENDERAAN') return combined.includes('kenderaan') || combined.includes('kereta') || combined.includes('motor') || combined.includes('vehicle') || combined.includes('car');
+                        return true;
+                      });
+                      const best = newlyFiltered[0] || assets.filter((a) => a.status !== 'Diarkibkan')[0];
+                      if (best) setAssetId(best.id);
                     }}
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-600 min-h-[44px]"
                   >

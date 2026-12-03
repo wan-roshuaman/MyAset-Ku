@@ -15,6 +15,7 @@ import {
   FileSpreadsheet,
   Printer,
 } from 'lucide-react';
+import { SortableTh, toggleSort, type SortState } from '../components/SortableTh';
 import { useAuth } from '../contexts/AuthContext';
 import {
   exportFullFamilyWorkbook,
@@ -32,6 +33,46 @@ import type {
   UsageLog,
 } from '../types';
 import { formatDateMY, formatRM, toISODate } from '../utils/formatters';
+
+type MonthlyReportSortKey =
+  | 'monthIndex'
+  | 'BilanganPembelian'
+  | 'JumlahPembelianRM'
+  | 'BilanganServis'
+  | 'KosServisRM'
+  | 'KosGasLpgRM'
+  | 'JumlahKeseluruhanRM';
+type AnnualReportSortKey = 'tahun' | 'pembelian' | 'servis' | 'lpg' | 'jumlah';
+type AssetReportSortKey =
+  | 'assetCode'
+  | 'name'
+  | 'category'
+  | 'purchaseDate'
+  | 'warrantyExpiryDate'
+  | 'status'
+  | 'purchasePrice';
+type PurchaseReportSortKey =
+  | 'purchaseDate'
+  | 'purchaseCode'
+  | 'itemName'
+  | 'supplier'
+  | 'quantity'
+  | 'totalPrice';
+type MaintReportSortKey =
+  | 'maintenanceDate'
+  | 'assetName'
+  | 'maintenanceType'
+  | 'partsReplaced'
+  | 'odometer'
+  | 'cost';
+type UsageReportSortKey =
+  | 'usageDate'
+  | 'replacedDate'
+  | 'assetName'
+  | 'usageType'
+  | 'quantity'
+  | 'duration'
+  | 'cost';
 
 const MONTH_NAMES_MY = [
   'Januari',
@@ -53,6 +94,7 @@ type ReportTab = 'RINGKASAN' | 'ASET' | 'PEMBELIAN' | 'SERVIS' | 'PENGGUNAAN';
 
 export function ReportsPage() {
   const { family, profile } = useAuth();
+  const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'FAMILY_ADMIN';
 
   const [assets, setAssets] = useState<Asset[]>([]);
   const [purchases, setPurchases] = useState<Purchase[]>([]);
@@ -72,6 +114,31 @@ export function ReportsPage() {
   });
   const [customEnd, setCustomEnd] = useState(() => toISODate(new Date()));
   const [categoryFilter, setCategoryFilter] = useState('SEMUA');
+
+  const [monthlySort, setMonthlySort] = useState<SortState<MonthlyReportSortKey>>({
+    key: 'monthIndex',
+    dir: 'asc',
+  });
+  const [annualSort, setAnnualSort] = useState<SortState<AnnualReportSortKey>>({
+    key: 'tahun',
+    dir: 'desc',
+  });
+  const [assetSort, setAssetSort] = useState<SortState<AssetReportSortKey>>({
+    key: 'name',
+    dir: 'asc',
+  });
+  const [purchaseSort, setPurchaseSort] = useState<SortState<PurchaseReportSortKey>>({
+    key: 'purchaseDate',
+    dir: 'desc',
+  });
+  const [maintSort, setMaintSort] = useState<SortState<MaintReportSortKey>>({
+    key: 'maintenanceDate',
+    dir: 'desc',
+  });
+  const [usageSort, setUsageSort] = useState<SortState<UsageReportSortKey>>({
+    key: 'usageDate',
+    dir: 'desc',
+  });
 
   useEffect(() => {
     if (!family || !profile) return;
@@ -133,15 +200,38 @@ export function ReportsPage() {
     return dateStr >= dateBounds.start && dateStr <= dateBounds.end;
   };
 
-  // Filtered datasets
+  // Filtered & sorted datasets
   const filteredAssets = useMemo(() => {
+    const dir = assetSort.dir === 'asc' ? 1 : -1;
     return assets
       .filter((a) => a.status !== 'Diarkibkan')
       .filter((a) => categoryFilter === 'SEMUA' || a.categoryId === categoryFilter)
-      .sort((a, b) => a.name.localeCompare(b.name, 'ms'));
-  }, [assets, categoryFilter]);
+      .sort((a, b) => {
+        switch (assetSort.key) {
+          case 'assetCode':
+            return a.assetCode.localeCompare(b.assetCode, 'ms') * dir;
+          case 'category': {
+            const catA = categoryMap.get(a.categoryId) || a.categoryName || '';
+            const catB = categoryMap.get(b.categoryId) || b.categoryName || '';
+            return catA.localeCompare(catB, 'ms') * dir;
+          }
+          case 'purchaseDate':
+            return (a.purchaseDate || '').localeCompare(b.purchaseDate || '') * dir;
+          case 'warrantyExpiryDate':
+            return (a.warrantyExpiryDate || '').localeCompare(b.warrantyExpiryDate || '') * dir;
+          case 'status':
+            return a.status.localeCompare(b.status, 'ms') * dir;
+          case 'purchasePrice':
+            return ((a.purchasePrice || 0) - (b.purchasePrice || 0)) * dir;
+          case 'name':
+          default:
+            return a.name.localeCompare(b.name, 'ms') * dir;
+        }
+      });
+  }, [assets, categoryFilter, assetSort, categoryMap]);
 
   const filteredPurchases = useMemo(() => {
+    const dir = purchaseSort.dir === 'asc' ? 1 : -1;
     return purchases
       .filter((p) => inRange(p.purchaseDate))
       .filter((p) => {
@@ -150,28 +240,95 @@ export function ReportsPage() {
           p.categoryId || (p.assetId ? assetMap.get(p.assetId)?.categoryId : '');
         return resolvedCat === categoryFilter;
       })
-      .sort((a, b) => (b.purchaseDate || '').localeCompare(a.purchaseDate || ''));
-  }, [purchases, dateBounds, categoryFilter, assetMap]);
+      .sort((a, b) => {
+        switch (purchaseSort.key) {
+          case 'purchaseCode':
+            return a.purchaseCode.localeCompare(b.purchaseCode, 'ms') * dir;
+          case 'itemName':
+            return a.itemName.localeCompare(b.itemName, 'ms') * dir;
+          case 'supplier':
+            return (a.supplier || '').localeCompare(b.supplier || '', 'ms') * dir;
+          case 'quantity':
+            return ((a.quantity || 0) - (b.quantity || 0)) * dir;
+          case 'totalPrice':
+            return ((a.totalPrice || 0) - (b.totalPrice || 0)) * dir;
+          case 'purchaseDate':
+          default:
+            return (a.purchaseDate || '').localeCompare(b.purchaseDate || '') * dir;
+        }
+      });
+  }, [purchases, dateBounds, categoryFilter, assetMap, purchaseSort]);
 
   const filteredMaintenance = useMemo(() => {
+    const dir = maintSort.dir === 'asc' ? 1 : -1;
     return maintenance
       .filter((m) => inRange(m.maintenanceDate))
       .filter((m) => {
         if (categoryFilter === 'SEMUA') return true;
         return assetMap.get(m.assetId)?.categoryId === categoryFilter;
       })
-      .sort((a, b) => (b.maintenanceDate || '').localeCompare(a.maintenanceDate || ''));
-  }, [maintenance, dateBounds, categoryFilter, assetMap]);
+      .sort((a, b) => {
+        switch (maintSort.key) {
+          case 'assetName':
+            return (
+              (assetMap.get(a.assetId)?.name || '').localeCompare(
+                assetMap.get(b.assetId)?.name || '',
+                'ms'
+              ) * dir
+            );
+          case 'maintenanceType':
+            return a.maintenanceType.localeCompare(b.maintenanceType, 'ms') * dir;
+          case 'partsReplaced':
+            return (a.partsReplaced || '').localeCompare(b.partsReplaced || '', 'ms') * dir;
+          case 'odometer':
+            return ((a.odometer ?? -1) - (b.odometer ?? -1)) * dir;
+          case 'cost':
+            return ((a.cost || 0) - (b.cost || 0)) * dir;
+          case 'maintenanceDate':
+          default:
+            return (a.maintenanceDate || '').localeCompare(b.maintenanceDate || '') * dir;
+        }
+      });
+  }, [maintenance, dateBounds, categoryFilter, assetMap, maintSort]);
 
   const filteredUsage = useMemo(() => {
+    const dir = usageSort.dir === 'asc' ? 1 : -1;
+    const getDur = (u: UsageLog) =>
+      u.durationDays !== undefined && u.durationDays !== null
+        ? u.durationDays
+        : (calculateDaysBetween(u.usageDate, u.replacedDate) ?? -1);
+
     return usageLogs
       .filter((u) => inRange(u.usageDate))
       .filter((u) => {
         if (categoryFilter === 'SEMUA') return true;
         return assetMap.get(u.assetId)?.categoryId === categoryFilter;
       })
-      .sort((a, b) => (b.usageDate || '').localeCompare(a.usageDate || ''));
-  }, [usageLogs, dateBounds, categoryFilter, assetMap]);
+      .sort((a, b) => {
+        switch (usageSort.key) {
+          case 'replacedDate':
+            return (a.replacedDate || '').localeCompare(b.replacedDate || '') * dir;
+          case 'assetName':
+            return (
+              (assetMap.get(a.assetId)?.name || '').localeCompare(
+                assetMap.get(b.assetId)?.name || '',
+                'ms'
+              ) * dir
+            );
+          case 'usageType':
+            return a.usageType.localeCompare(b.usageType, 'ms') * dir;
+          case 'quantity':
+            return ((a.quantity || 0) - (b.quantity || 0)) * dir;
+          case 'duration':
+            return (getDur(a) - getDur(b)) * dir;
+          case 'cost':
+            return ((a.cost ?? -1) - (b.cost ?? -1)) * dir;
+          case 'usageDate':
+          default:
+            return (a.usageDate || '').localeCompare(b.usageDate || '') * dir;
+        }
+      });
+  }, [usageLogs, dateBounds, categoryFilter, assetMap, usageSort]);
 
   // Executive KPI Totals
   const totals = useMemo(() => {
@@ -213,7 +370,7 @@ export function ReportsPage() {
       ? selectedYear
       : String(new Date().getFullYear());
 
-  const monthlySummaryRows: Array<MonthlySummaryExportRow & { short: string }> = useMemo(() => {
+  const monthlySummaryRows: Array<MonthlySummaryExportRow & { short: string; monthIndex: number }> = useMemo(() => {
     return MONTH_NAMES_MY.map((monthName, idx) => {
       const mPrefix = `${summaryYear}-${String(idx + 1).padStart(2, '0')}`;
 
@@ -243,6 +400,7 @@ export function ReportsPage() {
       const gSum = monthLpg.reduce((s, u) => s + (u.cost || 0), 0);
 
       return {
+        monthIndex: idx,
         Bulan: monthName,
         short: MONTH_SHORT_MY[idx],
         BilanganPembelian: monthPurchases.length,
@@ -255,33 +413,73 @@ export function ReportsPage() {
     });
   }, [purchases, maintenance, usageLogs, summaryYear, categoryFilter, assetMap]);
 
+  const sortedMonthlySummaryRows = useMemo(() => {
+    const dir = monthlySort.dir === 'asc' ? 1 : -1;
+    return [...monthlySummaryRows].sort((a, b) => {
+      switch (monthlySort.key) {
+        case 'BilanganPembelian':
+          return (a.BilanganPembelian - b.BilanganPembelian) * dir;
+        case 'JumlahPembelianRM':
+          return (a.JumlahPembelianRM - b.JumlahPembelianRM) * dir;
+        case 'BilanganServis':
+          return (a.BilanganServis - b.BilanganServis) * dir;
+        case 'KosServisRM':
+          return (a.KosServisRM - b.KosServisRM) * dir;
+        case 'KosGasLpgRM':
+          return (a.KosGasLpgRM - b.KosGasLpgRM) * dir;
+        case 'JumlahKeseluruhanRM':
+          return (a.JumlahKeseluruhanRM - b.JumlahKeseluruhanRM) * dir;
+        case 'monthIndex':
+        default:
+          return (a.monthIndex - b.monthIndex) * dir;
+      }
+    });
+  }, [monthlySummaryRows, monthlySort]);
+
   // Annual Comparison Table
   const annualSummaryRows = useMemo(() => {
-    return availableYears.map((yr) => {
-      const yrPurchases = purchases.filter((p) => (p.purchaseDate || '').startsWith(yr));
-      const yrMaint = maintenance.filter((m) => (m.maintenanceDate || '').startsWith(yr));
-      const yrLpg = usageLogs.filter(
-        (u) => u.usageType === 'GAS_LPG' && (u.replacedDate || u.usageDate || '').startsWith(yr)
-      );
-      const pSum = yrPurchases.reduce((s, p) => s + (p.totalPrice || 0), 0);
-      const mSum = yrMaint.reduce((s, m) => s + (m.cost || 0), 0);
-      const gSum = yrLpg.reduce((s, u) => s + (u.cost || 0), 0);
-      return {
-        tahun: yr,
-        pembelian: pSum,
-        servis: mSum,
-        lpg: gSum,
-        jumlah: pSum + mSum + gSum,
-      };
-    });
-  }, [availableYears, purchases, maintenance, usageLogs]);
+    const dir = annualSort.dir === 'asc' ? 1 : -1;
+    return availableYears
+      .map((yr) => {
+        const yrPurchases = purchases.filter((p) => (p.purchaseDate || '').startsWith(yr));
+        const yrMaint = maintenance.filter((m) => (m.maintenanceDate || '').startsWith(yr));
+        const yrLpg = usageLogs.filter(
+          (u) => u.usageType === 'GAS_LPG' && (u.replacedDate || u.usageDate || '').startsWith(yr)
+        );
+        const pSum = yrPurchases.reduce((s, p) => s + (p.totalPrice || 0), 0);
+        const mSum = yrMaint.reduce((s, m) => s + (m.cost || 0), 0);
+        const gSum = yrLpg.reduce((s, u) => s + (u.cost || 0), 0);
+        return {
+          tahun: yr,
+          pembelian: pSum,
+          servis: mSum,
+          lpg: gSum,
+          jumlah: pSum + mSum + gSum,
+        };
+      })
+      .sort((a, b) => {
+        switch (annualSort.key) {
+          case 'pembelian':
+            return (a.pembelian - b.pembelian) * dir;
+          case 'servis':
+            return (a.servis - b.servis) * dir;
+          case 'lpg':
+            return (a.lpg - b.lpg) * dir;
+          case 'jumlah':
+            return (a.jumlah - b.jumlah) * dir;
+          case 'tahun':
+          default:
+            return a.tahun.localeCompare(b.tahun) * dir;
+        }
+      });
+  }, [availableYears, purchases, maintenance, usageLogs, annualSort]);
 
   const handleExportFullExcel = () => {
     if (!family) return;
     exportFullFamilyWorkbook({
       familyName: family.name,
       periodLabel: dateBounds.label,
-      monthlySummary: monthlySummaryRows.map(({ short: _s, ...rest }) => rest),
+      monthlySummary: monthlySummaryRows.map(({ short: _s, monthIndex: _m, ...rest }) => rest),
       assets: filteredAssets,
       categories,
       purchases: filteredPurchases,
@@ -402,30 +600,34 @@ export function ReportsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 no-print">
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold min-h-[44px]"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Cetak / PDF</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleExportActiveTabExcel}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-emerald-600 text-emerald-700 hover:bg-emerald-50 text-xs font-semibold min-h-[44px]"
-          >
-            <Download className="w-4 h-4" />
-            <span>Eksport Tab (.xlsx)</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleExportFullExcel}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold min-h-[44px]"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>Eksport Laporan Lengkap (.xlsx)</span>
-          </button>
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold min-h-[44px]"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Cetak / PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportActiveTabExcel}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-emerald-600 text-emerald-700 hover:bg-emerald-50 text-xs font-semibold min-h-[44px]"
+              >
+                <Download className="w-4 h-4" />
+                <span>Eksport Tab (.xlsx)</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportFullExcel}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold min-h-[44px]"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>Eksport Laporan Lengkap (.xlsx)</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -528,40 +730,41 @@ export function ReportsPage() {
       </div>
 
       {/* Executive KPI Row */}
+      {/* Executive KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Nilai Inventori Aset</div>
-          <div className="font-mono text-xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-indigo-600 to-blue-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-indigo-100">Nilai Inventori Aset</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {loading ? '—' : formatRM(totals.assetValue)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+          <div className="text-[11px] text-indigo-100/90 mt-0.5 tabular-nums">
             {filteredAssets.length} aset aktif
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Pembelian Dalam Tempoh</div>
-          <div className="font-mono text-xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-emerald-100">Pembelian Dalam Tempoh</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {loading ? '—' : formatRM(totals.purchaseTotal)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+          <div className="text-[11px] text-emerald-100/90 mt-0.5 tabular-nums">
             {filteredPurchases.length} transaksi
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Kos Servis Dalam Tempoh</div>
-          <div className="font-mono text-xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-purple-100">Kos Servis Dalam Tempoh</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {loading ? '—' : formatRM(totals.maintTotal)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+          <div className="text-[11px] text-purple-100/90 mt-0.5 tabular-nums">
             {filteredMaintenance.length} rekod servis
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Jumlah Perbelanjaan Tempoh</div>
-          <div className="font-mono text-xl font-bold text-emerald-700 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-amber-100">Jumlah Perbelanjaan Tempoh</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {loading ? '—' : formatRM(totals.combinedSpend)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+          <div className="text-[11px] text-amber-100/90 mt-0.5 tabular-nums">
             Termasuk Gas LPG {formatRM(totals.lpgTotal)}
           </div>
         </div>
@@ -649,17 +852,65 @@ export function ReportsPage() {
               <table className="w-full text-xs text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500 bg-slate-50/50">
-                    <th className="py-2.5 px-4">Bulan</th>
-                    <th className="py-2.5 px-4 text-right">Bil. Belian</th>
-                    <th className="py-2.5 px-4 text-right">Pembelian (RM)</th>
-                    <th className="py-2.5 px-4 text-right">Bil. Servis</th>
-                    <th className="py-2.5 px-4 text-right">Servis (RM)</th>
-                    <th className="py-2.5 px-4 text-right">Gas LPG (RM)</th>
-                    <th className="py-2.5 px-4 text-right">Jumlah (RM)</th>
+                    <SortableTh
+                      label="Bulan"
+                      sortKey="monthIndex"
+                      currentSort={monthlySort}
+                      onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k))}
+                      className="py-2.5"
+                    />
+                    <SortableTh
+                      label="Bil. Belian"
+                      sortKey="BilanganPembelian"
+                      align="right"
+                      currentSort={monthlySort}
+                      onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
+                    <SortableTh
+                      label="Pembelian (RM)"
+                      sortKey="JumlahPembelianRM"
+                      align="right"
+                      currentSort={monthlySort}
+                      onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
+                    <SortableTh
+                      label="Bil. Servis"
+                      sortKey="BilanganServis"
+                      align="right"
+                      currentSort={monthlySort}
+                      onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
+                    <SortableTh
+                      label="Servis (RM)"
+                      sortKey="KosServisRM"
+                      align="right"
+                      currentSort={monthlySort}
+                      onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
+                    <SortableTh
+                      label="Gas LPG (RM)"
+                      sortKey="KosGasLpgRM"
+                      align="right"
+                      currentSort={monthlySort}
+                      onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
+                    <SortableTh
+                      label="Jumlah (RM)"
+                      sortKey="JumlahKeseluruhanRM"
+                      align="right"
+                      currentSort={monthlySort}
+                      onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {monthlySummaryRows.map((m) => (
+                  {sortedMonthlySummaryRows.map((m) => (
                     <tr key={m.Bulan}>
                       <td className="py-2.5 px-4 font-medium text-slate-800">{m.Bulan}</td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600">
@@ -721,11 +972,45 @@ export function ReportsPage() {
               <table className="w-full text-xs text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2.5 px-4">Tahun</th>
-                    <th className="py-2.5 px-4 text-right">Pembelian (RM)</th>
-                    <th className="py-2.5 px-4 text-right">Servis (RM)</th>
-                    <th className="py-2.5 px-4 text-right">Gas LPG (RM)</th>
-                    <th className="py-2.5 px-4 text-right">Jumlah Keseluruhan (RM)</th>
+                    <SortableTh
+                      label="Tahun"
+                      sortKey="tahun"
+                      currentSort={annualSort}
+                      onSort={(k) => setAnnualSort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
+                    <SortableTh
+                      label="Pembelian (RM)"
+                      sortKey="pembelian"
+                      align="right"
+                      currentSort={annualSort}
+                      onSort={(k) => setAnnualSort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
+                    <SortableTh
+                      label="Servis (RM)"
+                      sortKey="servis"
+                      align="right"
+                      currentSort={annualSort}
+                      onSort={(k) => setAnnualSort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
+                    <SortableTh
+                      label="Gas LPG (RM)"
+                      sortKey="lpg"
+                      align="right"
+                      currentSort={annualSort}
+                      onSort={(k) => setAnnualSort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
+                    <SortableTh
+                      label="Jumlah Keseluruhan (RM)"
+                      sortKey="jumlah"
+                      align="right"
+                      currentSort={annualSort}
+                      onSort={(k) => setAnnualSort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -762,13 +1047,49 @@ export function ReportsPage() {
               <table className="w-full text-xs text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase text-[11px]">
-                    <th className="py-3 px-4">Kod</th>
-                    <th className="py-3 px-4">Nama Aset</th>
-                    <th className="py-3 px-4">Kategori</th>
-                    <th className="py-3 px-4">Tarikh Beli</th>
-                    <th className="py-3 px-4">Tamat Waranti</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Harga Beli (RM)</th>
+                    <SortableTh
+                      label="Kod"
+                      sortKey="assetCode"
+                      currentSort={assetSort}
+                      onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
+                    />
+                    <SortableTh
+                      label="Nama Aset"
+                      sortKey="name"
+                      currentSort={assetSort}
+                      onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
+                    />
+                    <SortableTh
+                      label="Kategori"
+                      sortKey="category"
+                      currentSort={assetSort}
+                      onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
+                    />
+                    <SortableTh
+                      label="Tarikh Beli"
+                      sortKey="purchaseDate"
+                      currentSort={assetSort}
+                      onSort={(k) => setAssetSort((prev) => toggleSort(prev, k, 'desc'))}
+                    />
+                    <SortableTh
+                      label="Tamat Waranti"
+                      sortKey="warrantyExpiryDate"
+                      currentSort={assetSort}
+                      onSort={(k) => setAssetSort((prev) => toggleSort(prev, k, 'desc'))}
+                    />
+                    <SortableTh
+                      label="Status"
+                      sortKey="status"
+                      currentSort={assetSort}
+                      onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
+                    />
+                    <SortableTh
+                      label="Harga Beli (RM)"
+                      sortKey="purchasePrice"
+                      align="right"
+                      currentSort={assetSort}
+                      onSort={(k) => setAssetSort((prev) => toggleSort(prev, k, 'desc'))}
+                    />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -807,12 +1128,44 @@ export function ReportsPage() {
               <table className="w-full text-xs text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase text-[11px]">
-                    <th className="py-3 px-4">Tarikh</th>
-                    <th className="py-3 px-4">Kod</th>
-                    <th className="py-3 px-4">Nama Item</th>
-                    <th className="py-3 px-4">Pembekal</th>
-                    <th className="py-3 px-4 text-right">Kuantiti</th>
-                    <th className="py-3 px-4 text-right">Jumlah (RM)</th>
+                    <SortableTh
+                      label="Tarikh"
+                      sortKey="purchaseDate"
+                      currentSort={purchaseSort}
+                      onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k, 'desc'))}
+                    />
+                    <SortableTh
+                      label="Kod"
+                      sortKey="purchaseCode"
+                      currentSort={purchaseSort}
+                      onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k))}
+                    />
+                    <SortableTh
+                      label="Nama Item"
+                      sortKey="itemName"
+                      currentSort={purchaseSort}
+                      onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k))}
+                    />
+                    <SortableTh
+                      label="Pembekal"
+                      sortKey="supplier"
+                      currentSort={purchaseSort}
+                      onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k))}
+                    />
+                    <SortableTh
+                      label="Kuantiti"
+                      sortKey="quantity"
+                      align="right"
+                      currentSort={purchaseSort}
+                      onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k, 'desc'))}
+                    />
+                    <SortableTh
+                      label="Jumlah (RM)"
+                      sortKey="totalPrice"
+                      align="right"
+                      currentSort={purchaseSort}
+                      onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k, 'desc'))}
+                    />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -846,12 +1199,44 @@ export function ReportsPage() {
               <table className="w-full text-xs text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase text-[11px]">
-                    <th className="py-3 px-4">Tarikh</th>
-                    <th className="py-3 px-4">Aset</th>
-                    <th className="py-3 px-4">Jenis Servis</th>
-                    <th className="py-3 px-4">Alat Ganti</th>
-                    <th className="py-3 px-4 text-right">Odometer</th>
-                    <th className="py-3 px-4 text-right">Kos (RM)</th>
+                    <SortableTh
+                      label="Tarikh"
+                      sortKey="maintenanceDate"
+                      currentSort={maintSort}
+                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
+                    />
+                    <SortableTh
+                      label="Aset"
+                      sortKey="assetName"
+                      currentSort={maintSort}
+                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k))}
+                    />
+                    <SortableTh
+                      label="Jenis Servis"
+                      sortKey="maintenanceType"
+                      currentSort={maintSort}
+                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k))}
+                    />
+                    <SortableTh
+                      label="Alat Ganti"
+                      sortKey="partsReplaced"
+                      currentSort={maintSort}
+                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k))}
+                    />
+                    <SortableTh
+                      label="Odometer"
+                      sortKey="odometer"
+                      align="right"
+                      currentSort={maintSort}
+                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
+                    />
+                    <SortableTh
+                      label="Kos (RM)"
+                      sortKey="cost"
+                      align="right"
+                      currentSort={maintSort}
+                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
+                    />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -911,13 +1296,51 @@ export function ReportsPage() {
                 <table className="w-full text-xs text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase text-[11px]">
-                      <th className="py-3 px-4">Tarikh Mula</th>
-                      <th className="py-3 px-4">Tarikh Ditukar</th>
-                      <th className="py-3 px-4">Aset</th>
-                      <th className="py-3 px-4">Jenis</th>
-                      <th className="py-3 px-4 text-right">Kuantiti</th>
-                      <th className="py-3 px-4 text-right">Tempoh (Hari)</th>
-                      <th className="py-3 px-4 text-right">Kos (RM)</th>
+                      <SortableTh
+                        label="Tarikh Mula"
+                        sortKey="usageDate"
+                        currentSort={usageSort}
+                        onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
+                      <SortableTh
+                        label="Tarikh Ditukar"
+                        sortKey="replacedDate"
+                        currentSort={usageSort}
+                        onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
+                      <SortableTh
+                        label="Aset"
+                        sortKey="assetName"
+                        currentSort={usageSort}
+                        onSort={(k) => setUsageSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Jenis"
+                        sortKey="usageType"
+                        currentSort={usageSort}
+                        onSort={(k) => setUsageSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Kuantiti"
+                        sortKey="quantity"
+                        align="right"
+                        currentSort={usageSort}
+                        onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
+                      <SortableTh
+                        label="Tempoh (Hari)"
+                        sortKey="duration"
+                        align="right"
+                        currentSort={usageSort}
+                        onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
+                      <SortableTh
+                        label="Kos (RM)"
+                        sortKey="cost"
+                        align="right"
+                        currentSort={usageSort}
+                        onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">

@@ -26,17 +26,36 @@ interface NavItem {
   adminOnly?: boolean;
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { to: '/dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
-  { to: '/aset', label: 'Pengurusan Aset', shortLabel: 'Aset', icon: Package },
-  { to: '/kategori', label: 'Kategori dan Subkategori', shortLabel: 'Kategori', icon: FolderKanban },
-  { to: '/pembelian', label: 'Rekod Pembelian', shortLabel: 'Pembelian', icon: ShoppingBag },
-  { to: '/penyelenggaraan', label: 'Servis dan Penyelenggaraan', shortLabel: 'Servis', icon: Wrench },
-  { to: '/penggunaan', label: 'Rekod Penggunaan', shortLabel: 'Penggunaan', icon: Activity },
-  { to: '/peringatan', label: 'Peringatan', shortLabel: 'Peringatan', icon: Bell },
-  { to: '/laporan', label: 'Laporan dan Analisis', shortLabel: 'Laporan', icon: BarChart3 },
-  { to: '/pengguna', label: 'Pengurusan Pengguna', shortLabel: 'Pengguna', icon: Users, adminOnly: true },
-  { to: '/tetapan', label: 'Admin dan Tetapan Sistem', shortLabel: 'Tetapan', icon: Settings, adminOnly: true },
+interface NavSection {
+  title?: string;
+  items: NavItem[];
+}
+
+const NAV_SECTIONS: NavSection[] = [
+  {
+    items: [
+      { to: '/dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
+      { to: '/laporan', label: 'Laporan dan Analisis', shortLabel: 'Laporan', icon: BarChart3 },
+    ],
+  },
+  {
+    title: 'PENGISIAN',
+    items: [
+      { to: '/aset', label: 'Pengurusan Aset', shortLabel: 'Aset', icon: Package },
+      { to: '/pembelian', label: 'Rekod Pembelian', shortLabel: 'Pembelian', icon: ShoppingBag },
+      { to: '/penyelenggaraan', label: 'Servis dan Penyelenggaraan', shortLabel: 'Servis', icon: Wrench },
+      { to: '/penggunaan', label: 'Rekod Penggunaan', shortLabel: 'Penggunaan', icon: Activity },
+    ],
+  },
+  {
+    title: 'ADMIN',
+    items: [
+      { to: '/kategori', label: 'Kategori dan Subkategori', shortLabel: 'Kategori', icon: FolderKanban },
+      { to: '/peringatan', label: 'Peringatan', shortLabel: 'Peringatan', icon: Bell },
+      { to: '/pengguna', label: 'Pengurusan Pengguna', shortLabel: 'Pengguna', icon: Users, adminOnly: true },
+      { to: '/tetapan', label: 'Admin dan Tetapan Sistem', shortLabel: 'Tetapan', icon: Settings, adminOnly: true },
+    ],
+  },
 ];
 
 export function Layout() {
@@ -46,10 +65,11 @@ export function Layout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'FAMILY_ADMIN';
-  const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
+  const allItems = NAV_SECTIONS.flatMap((s) => s.items);
+  const visibleItems = allItems.filter((item) => !item.adminOnly || isAdmin);
   const mobilePrimaryItems = visibleItems.slice(0, 4);
 
-  const currentNav = visibleItems.find((item) => location.pathname.startsWith(item.to));
+  const currentNav = allItems.find((item) => location.pathname.startsWith(item.to));
   const pageTitle = currentNav?.label || 'Dashboard';
 
   const handleLogout = async () => {
@@ -70,24 +90,37 @@ export function Layout() {
           </p>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1" aria-label="Navigasi Utama">
-          {visibleItems.map((item) => {
-            const Icon = item.icon;
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-4" aria-label="Navigasi Utama">
+          {NAV_SECTIONS.map((sec, idx) => {
+            const filteredItems = sec.items.filter((item) => !item.adminOnly || isAdmin);
+            if (filteredItems.length === 0) return null;
             return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-                    isActive
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
-                  }`
-                }
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </NavLink>
+              <div key={idx} className="space-y-1">
+                {sec.title && (
+                  <div className="px-3 pt-2 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    {sec.title}
+                  </div>
+                )}
+                {filteredItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      className={({ isActive }) =>
+                        `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+                          isActive
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                        }`
+                      }
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </NavLink>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>
@@ -116,14 +149,20 @@ export function Layout() {
       <div className="flex-1 lg:pl-64 flex flex-col min-h-screen">
         {/* Top Header */}
         <header className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 lg:px-8 h-14 lg:h-16 flex items-center justify-between gap-4 no-print">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="lg:hidden font-display text-base font-bold text-[#0F172A] whitespace-nowrap shrink-0">
-              MyAset-Ku
-            </span>
-            <span className="lg:hidden text-slate-300" aria-hidden="true">/</span>
-            <h1 className="font-display text-sm lg:text-lg font-semibold text-slate-900 truncate">
-              {pageTitle}
-            </h1>
+          <div className="flex flex-col min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-display text-xs lg:text-sm font-semibold text-slate-500 whitespace-nowrap">
+                MyAset-Ku /
+              </span>
+              <h1 className="font-display text-sm lg:text-lg font-semibold text-slate-900 truncate">
+                {pageTitle}
+              </h1>
+            </div>
+            {profile?.userId && (
+              <div className="text-[11px] font-mono font-semibold text-emerald-700 tracking-wide mt-0.5">
+                ID Pengguna: {profile.userId.toUpperCase()}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-4 shrink-0">
@@ -218,25 +257,38 @@ export function Layout() {
               </button>
             </div>
 
-            <nav className="flex-1 overflow-y-auto p-3 space-y-1">
-              {visibleItems.map((item) => {
-                const Icon = item.icon;
+            <nav className="flex-1 overflow-y-auto p-3 space-y-4">
+              {NAV_SECTIONS.map((sec, idx) => {
+                const filteredItems = sec.items.filter((item) => !item.adminOnly || isAdmin);
+                if (filteredItems.length === 0) return null;
                 return (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={({ isActive }) =>
-                      `flex items-center gap-3 px-3.5 py-3 rounded-lg text-sm font-medium min-h-[44px] ${
-                        isActive
-                          ? 'bg-emerald-600 text-white'
-                          : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                      }`
-                    }
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </NavLink>
+                  <div key={idx} className="space-y-1">
+                    {sec.title && (
+                      <div className="px-3 pt-2 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        {sec.title}
+                      </div>
+                    )}
+                    {filteredItems.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <NavLink
+                          key={item.to}
+                          to={item.to}
+                          onClick={() => setMobileMenuOpen(false)}
+                          className={({ isActive }) =>
+                            `flex items-center gap-3 px-3.5 py-3 rounded-lg text-sm font-medium min-h-[44px] ${
+                              isActive
+                                ? 'bg-emerald-600 text-white'
+                                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                            }`
+                          }
+                        >
+                          <Icon className="w-4 h-4 shrink-0" />
+                          <span>{item.label}</span>
+                        </NavLink>
+                      );
+                    })}
+                  </div>
                 );
               })}
             </nav>

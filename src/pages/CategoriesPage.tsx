@@ -7,13 +7,11 @@ import {
   Layers,
   Plus,
   Search,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import {
   createCategory,
-  seedMissingDefaultCategories,
   subscribeCategories,
   toggleArchiveCategory,
   updateCategory,
@@ -172,32 +170,7 @@ export function CategoriesPage() {
     }
   };
 
-  const handleSeedDefaults = async () => {
-    if (!family || !profile || !isAdmin) return;
-    setSaving(true);
-    setFeedback(null);
-    try {
-      const addedCount = await seedMissingDefaultCategories(family, profile, categories);
-      if (addedCount > 0) {
-        setFeedback({
-          type: 'success',
-          message: `${addedCount} kategori cadangan berjaya ditambah ke pangkalan data.`,
-        });
-      } else {
-        setFeedback({
-          type: 'success',
-          message: 'Semua 6 kategori cadangan awal telah pun wujud dalam senarai anda.',
-        });
-      }
-    } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Gagal menambah kategori cadangan.',
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
+
 
   return (
     <div className="space-y-6">
@@ -213,15 +186,6 @@ export function CategoriesPage() {
 
         {isAdmin && (
           <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleSeedDefaults}
-              disabled={saving}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap min-h-[40px]"
-            >
-              <Sparkles className="w-4 h-4 text-emerald-600" />
-              <span>Muat Kategori Cadangan</span>
-            </button>
             <button
               type="button"
               onClick={openCreateModal}
@@ -254,6 +218,28 @@ export function CategoriesPage() {
           </button>
         </div>
       )}
+
+      {/* KPI Flashcards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+        <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-emerald-100">Kategori Aktif</div>
+          <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
+            {categories.filter((c) => !c.isArchived).length}
+          </div>
+        </div>
+        <div className="bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-blue-100">Jumlah Subkategori</div>
+          <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
+            {categories.reduce((acc, c) => acc + (c.subcategories?.length || 0), 0)}
+          </div>
+        </div>
+        <div className="bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-purple-100">Kategori Diarkibkan</div>
+          <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
+            {categories.filter((c) => c.isArchived).length}
+          </div>
+        </div>
+      </div>
 
       {/* Bar Carian dan Penapis */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -311,19 +297,9 @@ export function CategoriesPage() {
           </h3>
           <p className="text-sm text-slate-600 mt-1 max-w-md mx-auto">
             {statusFilter === 'AKTIF'
-              ? 'Belum ada kategori aktif yang sepadan. Anda boleh menambah kategori baharu atau memuatkan 6 kategori cadangan awal.'
+              ? 'Belum ada kategori aktif yang sepadan. Anda boleh menambah kategori baharu.'
               : 'Tiada kategori yang diarkibkan buat masa ini.'}
           </p>
-          {isAdmin && statusFilter === 'AKTIF' && categories.length === 0 && (
-            <button
-              type="button"
-              onClick={handleSeedDefaults}
-              className="mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
-            >
-              <Sparkles className="w-4 h-4" />
-              Muatkan 6 Kategori Cadangan
-            </button>
-          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

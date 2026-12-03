@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { AssetFormModal } from '../components/AssetFormModal';
+import { SortableTh, toggleSort, type SortState } from '../components/SortableTh';
 import { useAuth } from '../contexts/AuthContext';
 import { archiveOrRestoreAsset, subscribeAssets } from '../services/assetService';
 import { subscribeCategories } from '../services/firestoreService';
@@ -26,7 +27,17 @@ type SortOption =
   | 'NAMA_DESC'
   | 'TARIKH_DESC'
   | 'HARGA_DESC'
-  | 'HARGA_ASC';
+  | 'HARGA_ASC'
+  | 'CUSTOM';
+
+type AssetSortKey =
+  | 'createdAt'
+  | 'name'
+  | 'category'
+  | 'location'
+  | 'purchaseDate'
+  | 'purchasePrice'
+  | 'status';
 
 function statusColorClass(status: AssetStatus): string {
   switch (status) {
@@ -52,7 +63,10 @@ export function AssetsPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('SEMUA');
   const [statusFilter, setStatusFilter] = useState<'SEMUA_AKTIF' | AssetStatus>('SEMUA_AKTIF');
-  const [sortBy, setSortBy] = useState<SortOption>('TERBARU');
+  const [assetSort, setAssetSort] = useState<SortState<AssetSortKey>>({
+    key: 'createdAt',
+    dir: 'desc',
+  });
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -131,31 +145,71 @@ export function AssetsPage() {
       );
     });
 
+    const dir = assetSort.dir === 'asc' ? 1 : -1;
     return list.sort((a, b) => {
-      switch (sortBy) {
-        case 'NAMA_ASC':
-          return a.name.localeCompare(b.name, 'ms');
-        case 'NAMA_DESC':
-          return b.name.localeCompare(a.name, 'ms');
-        case 'TARIKH_DESC':
-          return (b.purchaseDate || '').localeCompare(a.purchaseDate || '');
-        case 'HARGA_DESC':
-          return (b.purchasePrice || 0) - (a.purchasePrice || 0);
-        case 'HARGA_ASC':
-          return (a.purchasePrice || 0) - (b.purchasePrice || 0);
-        case 'TERBARU':
+      switch (assetSort.key) {
+        case 'name':
+          return a.name.localeCompare(b.name, 'ms') * dir;
+        case 'category': {
+          const catA = categoryNameMap.get(a.categoryId) || a.categoryName || '';
+          const catB = categoryNameMap.get(b.categoryId) || b.categoryName || '';
+          return catA.localeCompare(catB, 'ms') * dir;
+        }
+        case 'location':
+          return (a.location || a.ownerName || '').localeCompare(b.location || b.ownerName || '', 'ms') * dir;
+        case 'purchaseDate':
+          return (a.purchaseDate || '').localeCompare(b.purchaseDate || '') * dir;
+        case 'purchasePrice':
+          return ((a.purchasePrice || 0) - (b.purchasePrice || 0)) * dir;
+        case 'status':
+          return a.status.localeCompare(b.status, 'ms') * dir;
+        case 'createdAt':
         default: {
           const aSec = a.createdAt?.seconds ?? 0;
           const bSec = b.createdAt?.seconds ?? 0;
-          return bSec - aSec;
+          return (aSec - bSec) * dir;
         }
       }
     });
-  }, [assets, statusFilter, categoryFilter, searchTerm, sortBy, categoryNameMap]);
+  }, [assets, statusFilter, categoryFilter, searchTerm, assetSort, categoryNameMap]);
+
+  const sortByDropdownValue: SortOption = useMemo(() => {
+    if (assetSort.key === 'createdAt' && assetSort.dir === 'desc') return 'TERBARU';
+    if (assetSort.key === 'name' && assetSort.dir === 'asc') return 'NAMA_ASC';
+    if (assetSort.key === 'name' && assetSort.dir === 'desc') return 'NAMA_DESC';
+    if (assetSort.key === 'purchaseDate' && assetSort.dir === 'desc') return 'TARIKH_DESC';
+    if (assetSort.key === 'purchasePrice' && assetSort.dir === 'desc') return 'HARGA_DESC';
+    if (assetSort.key === 'purchasePrice' && assetSort.dir === 'asc') return 'HARGA_ASC';
+    return 'CUSTOM';
+  }, [assetSort]);
+
+  const handleSortDropdownChange = (val: SortOption) => {
+    switch (val) {
+      case 'NAMA_ASC':
+        setAssetSort({ key: 'name', dir: 'asc' });
+        break;
+      case 'NAMA_DESC':
+        setAssetSort({ key: 'name', dir: 'desc' });
+        break;
+      case 'TARIKH_DESC':
+        setAssetSort({ key: 'purchaseDate', dir: 'desc' });
+        break;
+      case 'HARGA_DESC':
+        setAssetSort({ key: 'purchasePrice', dir: 'desc' });
+        break;
+      case 'HARGA_ASC':
+        setAssetSort({ key: 'purchasePrice', dir: 'asc' });
+        break;
+      case 'TERBARU':
+      default:
+        setAssetSort({ key: 'createdAt', dir: 'desc' });
+        break;
+    }
+  };
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, categoryFilter, statusFilter, sortBy, pageSize]);
+  }, [searchTerm, categoryFilter, statusFilter, assetSort, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(filteredAssets.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -236,27 +290,27 @@ export function AssetsPage() {
 
       {/* Ringkasan Ringkas Aset */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Aset Aktif</div>
-          <div className="font-mono text-xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-emerald-100">Aset Aktif</div>
+          <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
             {summary.activeCount}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Jumlah Nilai Perolehan</div>
-          <div className="font-mono text-xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-blue-100">Jumlah Nilai Perolehan</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {formatRM(summary.totalValue)}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Dalam Pembaikan</div>
-          <div className="font-mono text-xl font-bold text-amber-700 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-amber-100">Dalam Pembaikan</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {summary.repairCount}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Waranti Tamat ≤30 Hari</div>
-          <div className="font-mono text-xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-purple-100">Waranti Tamat ≤30 Hari</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {summary.warrantyExpiring}
           </div>
         </div>
@@ -310,8 +364,8 @@ export function AssetsPage() {
         <div className="md:col-span-2 relative flex items-center">
           <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" />
           <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortOption)}
+            value={sortByDropdownValue}
+            onChange={(e) => handleSortDropdownChange(e.target.value as SortOption)}
             aria-label="Susun aset"
             className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
           >
@@ -321,6 +375,9 @@ export function AssetsPage() {
             <option value="TARIKH_DESC">Tarikh Beli Terbaru</option>
             <option value="HARGA_DESC">Harga Tertinggi</option>
             <option value="HARGA_ASC">Harga Terendah</option>
+            <option value="CUSTOM" disabled hidden>
+              Susunan Lajur Jadual
+            </option>
           </select>
         </div>
       </div>
@@ -362,7 +419,7 @@ export function AssetsPage() {
                 setSearchTerm('');
                 setCategoryFilter('SEMUA');
                 setStatusFilter('SEMUA_AKTIF');
-                setSortBy('TERBARU');
+                setAssetSort({ key: 'createdAt', dir: 'desc' });
               }}
               className="mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
             >
@@ -377,12 +434,43 @@ export function AssetsPage() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="py-3 px-4">Aset</th>
-                  <th className="py-3 px-4">Kategori</th>
-                  <th className="py-3 px-4">Lokasi / Pemilik</th>
-                  <th className="py-3 px-4">Tarikh Beli</th>
-                  <th className="py-3 px-4 text-right">Harga</th>
-                  <th className="py-3 px-4">Status</th>
+                  <SortableTh
+                    label="Aset"
+                    sortKey="name"
+                    currentSort={assetSort}
+                    onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
+                  />
+                  <SortableTh
+                    label="Kategori"
+                    sortKey="category"
+                    currentSort={assetSort}
+                    onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
+                  />
+                  <SortableTh
+                    label="Lokasi / Pemilik"
+                    sortKey="location"
+                    currentSort={assetSort}
+                    onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
+                  />
+                  <SortableTh
+                    label="Tarikh Beli"
+                    sortKey="purchaseDate"
+                    currentSort={assetSort}
+                    onSort={(k) => setAssetSort((prev) => toggleSort(prev, k, 'desc'))}
+                  />
+                  <SortableTh
+                    label="Harga"
+                    sortKey="purchasePrice"
+                    align="right"
+                    currentSort={assetSort}
+                    onSort={(k) => setAssetSort((prev) => toggleSort(prev, k, 'desc'))}
+                  />
+                  <SortableTh
+                    label="Status"
+                    sortKey="status"
+                    currentSort={assetSort}
+                    onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
+                  />
                   <th className="py-3 px-4 text-right">Tindakan</th>
                 </tr>
               </thead>

@@ -1,5 +1,11 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth, browserLocalPersistence, setPersistence } from 'firebase/auth';
+import { initializeApp, getApps, getApp, deleteApp } from 'firebase/app';
+import {
+  getAuth,
+  browserLocalPersistence,
+  setPersistence,
+  createUserWithEmailAndPassword,
+  signOut as firebaseSignOut,
+} from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import { getFunctions } from 'firebase/functions';
@@ -41,6 +47,13 @@ const appCheckSiteKey =
 export const isAppCheckConfigured = Boolean(appCheckSiteKey);
 export const activeFirestoreDatabaseId = firestoreDatabaseId || '(default)';
 export const activeFunctionsRegion = functionsRegion;
+export const activeFirebaseProjectId = firebaseConfig.projectId || 'ivory-tide-zkpm1';
+export const MEMBER_AUTH_DOMAIN = 'myasetku.local';
+
+export function toMemberAuthEmail(userId: string): string {
+  const clean = userId.trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+  return `${clean}@${MEMBER_AUTH_DOMAIN}`;
+}
 
 export const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
@@ -70,6 +83,26 @@ export const db =
 
 export const storage = getStorage(app);
 export const functions = getFunctions(app, functionsRegion);
+
+/**
+ * Mencipta pengguna Firebase Auth baharu menggunakan aplikasi sekunder supaya sesi pentadbir semasa tidak log keluar.
+ */
+export async function createSecondaryMemberAccount(
+  userId: string,
+  password: string
+): Promise<string> {
+  const secondaryName = `member-provisioning-${Date.now()}`;
+  const secondaryApp = initializeApp(firebaseConfig, secondaryName);
+  const secondaryAuth = getAuth(secondaryApp);
+  try {
+    const email = toMemberAuthEmail(userId);
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+    return cred.user.uid;
+  } finally {
+    await firebaseSignOut(secondaryAuth).catch(() => {});
+    await deleteApp(secondaryApp).catch(() => {});
+  }
+}
 
 export async function testConnection(): Promise<boolean> {
   try {

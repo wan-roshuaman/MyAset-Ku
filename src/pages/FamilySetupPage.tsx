@@ -87,7 +87,7 @@ export function FamilySetupPage() {
               Lengkapkan Profil Keluarga Anda
             </h1>
             <p className="text-xs text-slate-600 mt-1">
-              Akaun Google anda ({firebaseUser?.email}) belum dipautkan kepada mana-mana keluarga. Cipta ruang keluarga baharu sebagai Super Admin.
+              Akaun semasa anda ({firebaseUser?.email || firebaseUser?.uid}) belum dipautkan kepada mana-mana keluarga. Cipta ruang keluarga baharu sebagai Super Admin.
             </p>
           </div>
           <button

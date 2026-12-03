@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { subscribeAssets } from '../services/assetService';
-import { subscribeSystemSettings } from '../services/firestoreService';
+import { subscribeSystemSettings, updateSystemSettings } from '../services/firestoreService';
 import {
   createReminder,
   detectSystemAlerts,
@@ -35,6 +35,19 @@ import type {
   SystemSetting,
 } from '../types';
 import { formatDateMY, toISODate } from '../utils/formatters';
+
+const DEFAULT_REMINDER_TITLES = [
+  'Servis Berkala Kenderaan / Motosikal',
+  'Servis Aircond Rumah',
+  'Tukar Penapis Air (Cuckoo / Coway)',
+  'Pembaharuan Insurans & Cukai Jalan Kenderaan',
+  'Pemeriksaan Keselamatan & Pendawaian Elektrik',
+  'Servis Mesin Basuh / Peti Sejuk',
+  'Pembaharuan Waranti Aset',
+  'Penyelenggaraan Bateri & UPS',
+  'Pemeriksaan Tangki Air / Pam',
+  'Lain-lain Peringatan Keluarga',
+];
 
 type ReminderGroupTab = 'AKTIF_BERKUMPUL' | 'TERTUNGGAK' | 'HARI_INI' | 'AKAN_DATANG' | 'SELESAI_DITUNDA';
 
@@ -140,6 +153,13 @@ export function RemindersPage() {
         .sort((a, b) => a.name.localeCompare(b.name, 'ms')),
     [assets]
   );
+
+  const allReminderTitles = useMemo(() => {
+    const set = new Set(DEFAULT_REMINDER_TITLES);
+    (settings?.customReminderTitles || []).forEach((t) => set.add(t));
+    if (title && !set.has(title)) set.add(title);
+    return Array.from(set);
+  }, [settings?.customReminderTitles, title]);
 
   // Live Automated Alerts Detection (Maintenance due/overdue & Warranty expiring/expired)
   const detectedAlerts = useMemo(
@@ -507,31 +527,32 @@ export function RemindersPage() {
       )}
 
       {/* KPI Cards */}
+      {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Peringatan Tertunggak</div>
-          <div className="font-mono text-2xl font-bold text-red-700 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-rose-600 to-pink-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-rose-100">Peringatan Tertunggak</div>
+          <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
             {categorized.overdue.length}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Perlu Tindakan Hari Ini</div>
-          <div className="font-mono text-2xl font-bold text-amber-700 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-amber-100">Perlu Tindakan Hari Ini</div>
+          <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
             {categorized.today.length}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Peringatan Akan Datang</div>
-          <div className="font-mono text-2xl font-bold text-emerald-700 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-emerald-100">Peringatan Akan Datang</div>
+          <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
             {categorized.upcoming.length}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Amaran Servis &amp; Waranti Dikesan</div>
-          <div className="font-mono text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-purple-100">Amaran Servis &amp; Waranti</div>
+          <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
             {detectedAlerts.length}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+          <div className="text-[11px] text-purple-100/90 mt-0.5 tabular-nums">
             Servis ≤ {settings?.serviceAlertDays ?? 14}h · Waranti ≤ {settings?.warrantyAlertDays ?? 30}h
           </div>
         </div>
@@ -742,18 +763,67 @@ export function RemindersPage() {
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Tajuk Peringatan <span className="text-red-600">*</span>
-                </label>
-                <input
-                  type="text"
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Tajuk Peringatan <span className="text-red-600">*</span>
+                  </label>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const custom = prompt('Masukkan tajuk peringatan baharu:');
+                        if (custom && custom.trim()) {
+                          const currentList = settings?.customReminderTitles || [];
+                          const trimmed = custom.trim();
+                          if (!currentList.includes(trimmed)) {
+                            const updated = [...currentList, trimmed];
+                            updateSystemSettings(
+                              family.id,
+                              {
+                                warrantyAlertDays: settings?.warrantyAlertDays ?? 30,
+                                serviceAlertDays: settings?.serviceAlertDays ?? 14,
+                                enableAuditTrail: settings?.enableAuditTrail ?? true,
+                                customReminderTitles: updated,
+                              },
+                              profile,
+                              family.ownerUid
+                            )
+                              .then(() => {
+                                setTitle(trimmed);
+                                setFeedback({
+                                  type: 'success',
+                                  message: `Tajuk baharu "${trimmed}" berjaya ditambah.`,
+                                });
+                              })
+                              .catch((err) => {
+                                setFormError(
+                                  err instanceof Error ? err.message : 'Gagal menyimpan tajuk baharu'
+                                );
+                              });
+                          } else {
+                            setTitle(trimmed);
+                          }
+                        }
+                      }}
+                      className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                    >
+                      + Tambah Tajuk Baharu
+                    </button>
+                  )}
+                </div>
+                <select
                   required
-                  maxLength={120}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Contoh: Perbaharui insurans kereta / Cuci penapis air"
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 min-h-[44px]"
-                />
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 min-h-[44px]"
+                >
+                  <option value="">-- Pilih Tajuk Peringatan --</option>
+                  {allReminderTitles.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

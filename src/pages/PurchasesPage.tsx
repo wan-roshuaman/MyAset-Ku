@@ -21,6 +21,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { SortableTh, toggleSort, type SortState } from '../components/SortableTh';
 import { useAuth } from '../contexts/AuthContext';
 import { subscribeAssets } from '../services/assetService';
 import { subscribeCategories } from '../services/firestoreService';
@@ -32,6 +33,10 @@ import {
 } from '../services/transactionService';
 import type { Asset, Category, Purchase } from '../types';
 import { formatDateMY, formatRM, toISODate, VALIDATION_LIMITS } from '../utils/formatters';
+
+type PurchaseSortKey = 'purchaseDate' | 'itemName' | 'supplier' | 'quantity' | 'totalPrice';
+type MonthlySortKey = 'monthIndex' | 'bilangan' | 'jumlah';
+type YearlySortKey = 'tahun' | 'bilangan' | 'purataBulanan' | 'jumlah';
 
 const PAYMENT_METHODS = [
   'Tunai',
@@ -74,6 +79,18 @@ export function PurchasesPage() {
   const [monthFilter, setMonthFilter] = useState(''); // YYYY-MM
   const [yearFilter, setYearFilter] = useState(String(new Date().getFullYear()));
   const [paymentFilter, setPaymentFilter] = useState('SEMUA');
+  const [purchaseSort, setPurchaseSort] = useState<SortState<PurchaseSortKey>>({
+    key: 'purchaseDate',
+    dir: 'desc',
+  });
+  const [monthlySort, setMonthlySort] = useState<SortState<MonthlySortKey>>({
+    key: 'monthIndex',
+    dir: 'asc',
+  });
+  const [yearlySort, setYearlySort] = useState<SortState<YearlySortKey>>({
+    key: 'tahun',
+    dir: 'desc',
+  });
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -200,16 +217,38 @@ export function PurchasesPage() {
     });
   }, [purchases, monthFilter, yearFilter, categoryFilter, paymentFilter, searchTerm, assetMap, categoryMap]);
 
+  const sortedPurchases = useMemo(() => {
+    const dir = purchaseSort.dir === 'asc' ? 1 : -1;
+    return [...filteredPurchases].sort((a, b) => {
+      switch (purchaseSort.key) {
+        case 'itemName':
+          return a.itemName.localeCompare(b.itemName, 'ms') * dir;
+        case 'supplier':
+          return (a.supplier || '').localeCompare(b.supplier || '', 'ms') * dir;
+        case 'quantity':
+          return ((a.quantity || 0) - (b.quantity || 0)) * dir;
+        case 'totalPrice':
+          return ((a.totalPrice || 0) - (b.totalPrice || 0)) * dir;
+        case 'purchaseDate':
+        default: {
+          const cmp = (a.purchaseDate || '').localeCompare(b.purchaseDate || '');
+          if (cmp !== 0) return cmp * dir;
+          return a.purchaseCode.localeCompare(b.purchaseCode, 'ms') * dir;
+        }
+      }
+    });
+  }, [filteredPurchases, purchaseSort]);
+
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, monthFilter, yearFilter, categoryFilter, paymentFilter, pageSize]);
+  }, [searchTerm, monthFilter, yearFilter, categoryFilter, paymentFilter, pageSize, purchaseSort]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredPurchases.length / pageSize));
+  const totalPages = Math.max(1, Math.ceil(sortedPurchases.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
   const paginatedPurchases = useMemo(() => {
     const start = (safePage - 1) * pageSize;
-    return filteredPurchases.slice(start, start + pageSize);
-  }, [filteredPurchases, safePage, pageSize]);
+    return sortedPurchases.slice(start, start + pageSize);
+  }, [sortedPurchases, safePage, pageSize]);
 
   const filteredTotalAmount = useMemo(
     () => filteredPurchases.reduce((sum, p) => sum + (p.totalPrice || 0), 0),
@@ -236,18 +275,48 @@ export function PurchasesPage() {
     return months;
   }, [purchases, reportYear]);
 
-  const yearlyBreakdown = useMemo(() => {
-    return availableYears.map((yr) => {
-      const list = purchases.filter((p) => (p.purchaseDate || '').startsWith(yr));
-      const total = list.reduce((sum, p) => sum + (p.totalPrice || 0), 0);
-      return {
-        tahun: yr,
-        bilangan: list.length,
-        jumlah: total,
-        purataBulanan: total / 12,
-      };
+  const sortedMonthlyBreakdown = useMemo(() => {
+    const dir = monthlySort.dir === 'asc' ? 1 : -1;
+    return [...monthlyBreakdown].sort((a, b) => {
+      switch (monthlySort.key) {
+        case 'bilangan':
+          return (a.bilangan - b.bilangan) * dir;
+        case 'jumlah':
+          return (a.jumlah - b.jumlah) * dir;
+        case 'monthIndex':
+        default:
+          return (a.monthIndex - b.monthIndex) * dir;
+      }
     });
-  }, [purchases, availableYears]);
+  }, [monthlyBreakdown, monthlySort]);
+
+  const yearlyBreakdown = useMemo(() => {
+    const dir = yearlySort.dir === 'asc' ? 1 : -1;
+    return availableYears
+      .map((yr) => {
+        const list = purchases.filter((p) => (p.purchaseDate || '').startsWith(yr));
+        const total = list.reduce((sum, p) => sum + (p.totalPrice || 0), 0);
+        return {
+          tahun: yr,
+          bilangan: list.length,
+          jumlah: total,
+          purataBulanan: total / 12,
+        };
+      })
+      .sort((a, b) => {
+        switch (yearlySort.key) {
+          case 'bilangan':
+            return (a.bilangan - b.bilangan) * dir;
+          case 'purataBulanan':
+            return (a.purataBulanan - b.purataBulanan) * dir;
+          case 'jumlah':
+            return (a.jumlah - b.jumlah) * dir;
+          case 'tahun':
+          default:
+            return a.tahun.localeCompare(b.tahun) * dir;
+        }
+      });
+  }, [purchases, availableYears, yearlySort]);
 
   const openCreateModal = () => {
     setEditingRecord(null);
@@ -448,27 +517,27 @@ export function PurchasesPage() {
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Perbelanjaan Bulan Semasa</div>
-          <div className="font-mono text-xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-indigo-600 to-blue-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-indigo-100">Perbelanjaan Bulan Semasa</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {formatRM(summary.monthTotal)}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Perbelanjaan Tahun {new Date().getFullYear()}</div>
-          <div className="font-mono text-xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-emerald-100">Perbelanjaan Tahun {new Date().getFullYear()}</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {formatRM(summary.yearTotal)}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Jumlah Keseluruhan</div>
-          <div className="font-mono text-xl font-bold text-emerald-700 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-purple-100">Jumlah Keseluruhan</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {formatRM(summary.allTimeTotal)}
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Bilangan Transaksi</div>
-          <div className="font-mono text-xl font-bold text-slate-900 mt-1 tabular-nums">
+        <div className="bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-xs font-semibold text-amber-100">Bilangan Transaksi</div>
+          <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {summary.count}
           </div>
         </div>
@@ -631,11 +700,38 @@ export function PurchasesPage() {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                      <th className="py-3 px-4">Tarikh &amp; Kod</th>
-                      <th className="py-3 px-4">Item &amp; Aset Berkaitan</th>
-                      <th className="py-3 px-4">Pembekal &amp; Bayaran</th>
-                      <th className="py-3 px-4 text-right">Ktt × Harga</th>
-                      <th className="py-3 px-4 text-right">Jumlah</th>
+                      <SortableTh
+                        label="Tarikh & Kod"
+                        sortKey="purchaseDate"
+                        currentSort={purchaseSort}
+                        onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
+                      <SortableTh
+                        label="Item & Aset Berkaitan"
+                        sortKey="itemName"
+                        currentSort={purchaseSort}
+                        onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Pembekal & Bayaran"
+                        sortKey="supplier"
+                        currentSort={purchaseSort}
+                        onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Ktt × Harga"
+                        sortKey="quantity"
+                        align="right"
+                        currentSort={purchaseSort}
+                        onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
+                      <SortableTh
+                        label="Jumlah"
+                        sortKey="totalPrice"
+                        align="right"
+                        currentSort={purchaseSort}
+                        onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
                       <th className="py-3 px-4">Resit</th>
                       <th className="py-3 px-4 text-right">Tindakan</th>
                     </tr>
@@ -899,13 +995,33 @@ export function PurchasesPage() {
               <table className="w-full text-xs text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2.5 px-4">Bulan</th>
-                    <th className="py-2.5 px-4 text-right">Transaksi</th>
-                    <th className="py-2.5 px-4 text-right">Jumlah (RM)</th>
+                    <SortableTh
+                      label="Bulan"
+                      sortKey="monthIndex"
+                      currentSort={monthlySort}
+                      onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k))}
+                      className="py-2.5"
+                    />
+                    <SortableTh
+                      label="Transaksi"
+                      sortKey="bilangan"
+                      align="right"
+                      currentSort={monthlySort}
+                      onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
+                    <SortableTh
+                      label="Jumlah (RM)"
+                      sortKey="jumlah"
+                      align="right"
+                      currentSort={monthlySort}
+                      onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {monthlyBreakdown.map((m) => (
+                  {sortedMonthlyBreakdown.map((m) => (
                     <tr key={m.monthKey}>
                       <td className="py-2.5 px-4 font-medium text-slate-800">{m.bulan}</td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600">
@@ -930,10 +1046,37 @@ export function PurchasesPage() {
               <table className="w-full text-xs text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2.5 px-4">Tahun</th>
-                    <th className="py-2.5 px-4 text-right">Transaksi</th>
-                    <th className="py-2.5 px-4 text-right">Purata / Bulan</th>
-                    <th className="py-2.5 px-4 text-right">Jumlah (RM)</th>
+                    <SortableTh
+                      label="Tahun"
+                      sortKey="tahun"
+                      currentSort={yearlySort}
+                      onSort={(k) => setYearlySort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
+                    <SortableTh
+                      label="Transaksi"
+                      sortKey="bilangan"
+                      align="right"
+                      currentSort={yearlySort}
+                      onSort={(k) => setYearlySort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
+                    <SortableTh
+                      label="Purata / Bulan"
+                      sortKey="purataBulanan"
+                      align="right"
+                      currentSort={yearlySort}
+                      onSort={(k) => setYearlySort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
+                    <SortableTh
+                      label="Jumlah (RM)"
+                      sortKey="jumlah"
+                      align="right"
+                      currentSort={yearlySort}
+                      onSort={(k) => setYearlySort((prev) => toggleSort(prev, k, 'desc'))}
+                      className="py-2.5"
+                    />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">

@@ -280,6 +280,12 @@ export async function runFirestoreSecuritySuite() {
       firebase: { sign_in_provider: 'custom' },
     }).firestore();
 
+    const memberAPasswordDb = testEnv.authenticatedContext('memberA', {
+      email: 'ahli_a@myasetku.local',
+      email_verified: false,
+      firebase: { sign_in_provider: 'password' },
+    }).firestore();
+
     const unverifiedDb = testEnv.authenticatedContext('outsider', {
       email: 'outsider@example.com',
       email_verified: false,
@@ -425,6 +431,15 @@ export async function runFirestoreSecuritySuite() {
       getDocs(
         query(
           collection(memberADb, 'assets'),
+          where('familyId', '==', 'famA'),
+          where('memberUids', 'array-contains', 'memberA')
+        )
+      )
+    );
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(memberAPasswordDb, 'assets'),
           where('familyId', '==', 'famA'),
           where('memberUids', 'array-contains', 'memberA')
         )

@@ -417,102 +417,116 @@ export function DashboardPage() {
 
       {/* 7 Kad KPI */}
       <section aria-label="Petunjuk Prestasi Utama" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+        <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-5 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-semibold text-emerald-100">
             <span>Jumlah Aset Aktif</span>
-            <Package className="w-4 h-4 text-emerald-600" />
+            <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center">
+              <Package className="w-4 h-4 text-white" />
+            </div>
           </div>
-          <div className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <div className="mt-3 font-mono text-3xl font-bold text-white tabular-nums">
             {loading ? '—' : kpis.activeAssetsCount}
           </div>
-          <div className="mt-1 text-xs text-slate-500">
+          <div className="mt-1 text-xs text-emerald-100/90">
             Daripada {assets.length} jumlah rekod aset
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+        <div className="bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-5 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-semibold text-blue-100">
             <span>Jumlah Pembelian</span>
-            <ShoppingBag className="w-4 h-4 text-[#0F172A]" />
+            <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center">
+              <ShoppingBag className="w-4 h-4 text-white" />
+            </div>
           </div>
-          <div className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <div className="mt-3 font-mono text-2xl font-bold text-white tabular-nums">
             {loading ? '—' : formatRM(kpis.totalPurchaseAmount)}
           </div>
-          <div className="mt-1 text-xs text-slate-500">
+          <div className="mt-1 text-xs text-blue-100/90">
             {kpis.purchaseCount} transaksi dalam julat
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+        <div className="bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-5 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-semibold text-purple-100">
             <span>Jumlah Kos Penyelenggaraan</span>
-            <Wrench className="w-4 h-4 text-[#0F172A]" />
+            <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center">
+              <Wrench className="w-4 h-4 text-white" />
+            </div>
           </div>
-          <div className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <div className="mt-3 font-mono text-2xl font-bold text-white tabular-nums">
             {loading ? '—' : formatRM(kpis.totalMaintenanceCost)}
           </div>
-          <div className="mt-1 text-xs text-slate-500">
+          <div className="mt-1 text-xs text-purple-100/90">
             {filteredMaintenance.length} rekod servis dalam julat
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Jumlah Perbelanjaan Tahun Semasa</span>
-            <Flame className="w-4 h-4 text-emerald-600" />
+        <div className="bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl p-5 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-semibold text-amber-100">
+            <span>Perbelanjaan Tahun Semasa</span>
+            <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center">
+              <Flame className="w-4 h-4 text-white" />
+            </div>
           </div>
-          <div className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <div className="mt-3 font-mono text-2xl font-bold text-white tabular-nums">
             {loading ? '—' : formatRM(kpis.totalCurrentYearSpend)}
           </div>
-          <div className="mt-1 text-xs text-slate-500">
-            Pembelian & servis tahun {new Date().getFullYear()}
+          <div className="mt-1 text-xs text-amber-100/90">
+            Pembelian &amp; servis tahun {new Date().getFullYear()}
           </div>
         </div>
 
         <Link
           to="/peringatan"
-          className="bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-5 transition-colors block"
+          className="bg-gradient-to-br from-cyan-600 to-blue-700 hover:from-cyan-500 hover:to-blue-600 text-white rounded-2xl p-5 shadow-sm transition-transform hover:scale-[1.01] block"
         >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+          <div className="flex items-center justify-between text-xs font-semibold text-cyan-100">
             <span>Servis Tertunggak &amp; Akan Datang</span>
-            <Wrench className="w-4 h-4 text-amber-600" />
+            <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center">
+              <Wrench className="w-4 h-4 text-white" />
+            </div>
           </div>
-          <div className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <div className="mt-3 font-mono text-3xl font-bold text-white tabular-nums">
             {loading ? '—' : kpis.upcomingServiceCount}
           </div>
-          <div className="mt-1 text-xs text-slate-500">
+          <div className="mt-1 text-xs text-cyan-100/90">
             Dalam {kpis.serviceDays} hari akan datang
           </div>
         </Link>
 
         <Link
           to="/peringatan"
-          className="bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-5 transition-colors block"
+          className="bg-gradient-to-br from-rose-600 to-pink-700 hover:from-rose-500 hover:to-pink-600 text-white rounded-2xl p-5 shadow-sm transition-transform hover:scale-[1.01] block"
         >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+          <div className="flex items-center justify-between text-xs font-semibold text-rose-100">
             <span>Peringatan Tertunggak</span>
-            <AlertCircle className="w-4 h-4 text-red-600" />
+            <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center">
+              <AlertCircle className="w-4 h-4 text-white" />
+            </div>
           </div>
-          <div className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <div className="mt-3 font-mono text-3xl font-bold text-white tabular-nums">
             {loading ? '—' : kpis.overdueRemindersCount}
           </div>
-          <div className="mt-1 text-xs text-slate-500">
+          <div className="mt-1 text-xs text-rose-100/90">
             Memerlukan tindakan segera
           </div>
         </Link>
 
         <Link
           to="/peringatan"
-          className="bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-5 sm:col-span-2 lg:col-span-2 transition-colors block"
+          className="bg-gradient-to-br from-fuchsia-600 to-purple-700 hover:from-fuchsia-500 hover:to-purple-600 text-white rounded-2xl p-5 sm:col-span-2 lg:col-span-2 shadow-sm transition-transform hover:scale-[1.01] block"
         >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+          <div className="flex items-center justify-between text-xs font-semibold text-fuchsia-100">
             <span>Waranti Hampir Tamat</span>
-            <ShieldCheck className="w-4 h-4 text-amber-600" />
+            <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center">
+              <ShieldCheck className="w-4 h-4 text-white" />
+            </div>
           </div>
-          <div className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+          <div className="mt-3 font-mono text-3xl font-bold text-white tabular-nums">
             {loading ? '—' : kpis.expiringWarrantyCount}
           </div>
-          <div className="mt-1 text-xs text-slate-500">
+          <div className="mt-1 text-xs text-fuchsia-100/90">
             Aset dengan tempoh tamat waranti dalam {kpis.warrantyDays} hari
           </div>
         </Link>

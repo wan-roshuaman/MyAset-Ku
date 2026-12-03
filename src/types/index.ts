@@ -34,6 +34,7 @@ export interface UserProfile {
   email?: string;
   phone?: string;
   relation?: string;
+  tempPassword?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
   createdBy: string;
@@ -170,6 +171,7 @@ export interface SystemSetting {
   serviceAlertDays: number;
   enableAuditTrail: boolean;
   defaultDateFormat: 'DD/MM/YYYY';
+  customReminderTitles?: string[];
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
   createdBy: string;
