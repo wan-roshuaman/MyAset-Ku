@@ -82,7 +82,7 @@ Pastikan output adalah JSON murni tanpa markdown backticks tambahan jika boleh, 
       };
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite-image',
+        model: 'gemini-2.5-flash',
         contents: { parts: [imagePart, { text: prompt }] },
         config: {
           responseMimeType: 'application/json',

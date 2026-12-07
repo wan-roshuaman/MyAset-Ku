@@ -479,7 +479,7 @@ export function ReceiptCenterPage() {
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <div className="relative rounded-xl overflow-hidden bg-black aspect-video max-h-96 flex items-center justify-center">
+                  <div className="relative rounded-xl overflow-hidden bg-black aspect-[3/4] max-h-[480px] w-full max-w-sm mx-auto flex items-center justify-center">
                     <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
                   </div>
                   <div className="flex items-center justify-center gap-3">
