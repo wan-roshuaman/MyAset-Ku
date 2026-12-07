@@ -4,6 +4,7 @@ import {
   Activity,
   BarChart3,
   Bell,
+  FileText,
   FolderKanban,
   LayoutDashboard,
   LogOut,
@@ -35,12 +36,14 @@ const NAV_SECTIONS: NavSection[] = [
   {
     items: [
       { to: '/dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
+      { to: '/peringatan', label: 'Peringatan', shortLabel: 'Peringatan', icon: Bell },
       { to: '/laporan', label: 'Laporan dan Analisis', shortLabel: 'Laporan', icon: BarChart3 },
     ],
   },
   {
     title: 'PENGISIAN',
     items: [
+      { to: '/resit-pintar', label: 'Resit Pintar Anda', shortLabel: 'Resit Pintar', icon: FileText },
       { to: '/aset', label: 'Pengurusan Aset', shortLabel: 'Aset', icon: Package },
       { to: '/pembelian', label: 'Rekod Pembelian', shortLabel: 'Pembelian', icon: ShoppingBag },
       { to: '/penyelenggaraan', label: 'Servis dan Penyelenggaraan', shortLabel: 'Servis', icon: Wrench },
@@ -50,8 +53,7 @@ const NAV_SECTIONS: NavSection[] = [
   {
     title: 'ADMIN',
     items: [
-      { to: '/kategori', label: 'Kategori dan Subkategori', shortLabel: 'Kategori', icon: FolderKanban },
-      { to: '/peringatan', label: 'Peringatan', shortLabel: 'Peringatan', icon: Bell },
+      { to: '/kategori', label: 'Kategori dan Subkategori', shortLabel: 'Kategori', icon: FolderKanban, adminOnly: true },
       { to: '/pengguna', label: 'Pengurusan Pengguna', shortLabel: 'Pengguna', icon: Users, adminOnly: true },
       { to: '/tetapan', label: 'Admin dan Tetapan Sistem', shortLabel: 'Tetapan', icon: Settings, adminOnly: true },
     ],

@@ -46,6 +46,9 @@ const UsersPage = lazy(() =>
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 );
+const ReceiptCenterPage = lazy(() =>
+  import('./pages/ReceiptCenterPage').then((m) => ({ default: m.ReceiptCenterPage }))
+);
 
 function PageLoadingFallback() {
   return (
@@ -76,8 +79,16 @@ export default function App() {
               >
                 <Route index element={<Navigate to="/dashboard" replace />} />
                 <Route path="dashboard" element={<DashboardPage />} />
-                <Route path="kategori" element={<CategoriesPage />} />
+                <Route
+                  path="kategori"
+                  element={
+                    <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'FAMILY_ADMIN']}>
+                      <CategoriesPage />
+                    </ProtectedRoute>
+                  }
+                />
 
+                <Route path="resit-pintar" element={<ReceiptCenterPage />} />
                 <Route path="aset" element={<AssetsPage />} />
                 <Route path="aset/:assetId" element={<AssetDetailPage />} />
                 <Route path="pembelian" element={<PurchasesPage />} />

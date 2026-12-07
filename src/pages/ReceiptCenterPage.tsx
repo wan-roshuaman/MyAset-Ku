@@ -1,0 +1,813 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Camera,
+  CheckCircle2,
+  FileText,
+  Plus,
+  RefreshCw,
+  Save,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
+import { db } from '../lib/firebase';
+import { collection, addDoc, serverTimestamp, doc } from 'firebase/firestore';
+import { getStorage, ref, uploadString, getDownloadURL } from 'firebase/storage';
+import { formatRM, toISODate } from '../utils/formatters';
+import type { Asset, MaintenanceRecord, Purchase, UsageLog } from '../types';
+
+const OFFICIAL_CATEGORIES = [
+  'Alatan Elektrik',
+  'Alatan Elektronik',
+  'Alat Ganti Kereta',
+  'Alat Ganti Motosikal',
+  'Sayur-sayuran',
+  'Buah-buahan',
+  'Barangan Dapur',
+  'Alatan Mandian',
+  'Barang Keperluan Rumah',
+  'LPG / Tong Gas',
+  'Perabot',
+  'Peralatan Kebersihan',
+  'Penyelenggaraan dan Servis',
+  'Lain-lain',
+];
+
+interface ReceiptItemInput {
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+  category: string;
+  subcategory: string;
+  confidence?: number;
+}
+
+export function ReceiptCenterPage() {
+  const { family, profile } = useAuth();
+  const navigate = useNavigate();
+
+  const [activeTab, setActiveTab] = useState<'KAMERA' | 'UPLOAD' | 'MANUAL'>('KAMERA');
+  const [processingStatus, setProcessingStatus] = useState<
+    'idle' | 'uploading' | 'processing' | 'review_required' | 'approved' | 'failed'
+  >('idle');
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Camera states
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [capturedImages, setCapturedImages] = useState<string[]>([]);
+  const [stream, setStream] = useState<MediaStream | null>(null);
+
+  // Upload states
+  const [uploadedFile, setUploadedFile] = useState<{ name: string; type: string; base64: string } | null>(null);
+
+  // Review / Parsed Form states
+  const [storeName, setStoreName] = useState('');
+  const [receiptNumber, setReceiptNumber] = useState('');
+  const [purchaseDate, setPurchaseDate] = useState(toISODate(new Date()));
+  const [subtotal, setSubtotal] = useState<number>(0);
+  const [tax, setTax] = useState<number>(0);
+  const [discount, setDiscount] = useState<number>(0);
+  const [grandTotal, setGrandTotal] = useState<number>(0);
+  const [items, setItems] = useState<ReceiptItemInput[]>([]);
+  const [notes, setNotes] = useState('');
+  const [registerAsAsset, setRegisterAsAsset] = useState(false);
+
+  const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'FAMILY_ADMIN';
+
+  // Cleanup camera stream on unmount
+  useEffect(() => {
+    return () => {
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, [stream]);
+
+  const startCamera = async () => {
+    try {
+      setFeedback(null);
+      const mediaStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' },
+        audio: false,
+      });
+      setStream(mediaStream);
+      setCameraActive(true);
+      if (videoRef.current) {
+        videoRef.current.srcObject = mediaStream;
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: 'Gagal mengakses kamera peranti. Sila pastikan kebenaran kamera diberikan.',
+      });
+    }
+  };
+
+  const stopCamera = () => {
+    if (stream) {
+      stream.getTracks().forEach((t) => t.stop());
+      setStream(null);
+    }
+    setCameraActive(false);
+  };
+
+  const capturePhoto = () => {
+    if (!videoRef.current) return;
+    const video = videoRef.current;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 1280;
+    canvas.height = video.videoHeight || 720;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    setCapturedImages((prev) => [...prev, dataUrl]);
+  };
+
+  const removeCapturedImage = (index: number) => {
+    setCapturedImages((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 15 * 1024 * 1024) {
+      setFeedback({ type: 'error', message: 'Saiz fail melebihi 15MB.' });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result as string;
+      const base64 = result.split(',')[1] || result;
+      setUploadedFile({ name: file.name, type: file.type || 'image/jpeg', base64 });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const processReceiptWithAI = async (base64Data: string, mimeType: string) => {
+    setProcessingStatus('processing');
+    setFeedback(null);
+    try {
+      const response = await fetch('/api/receipts/parse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: base64Data, mimeType }),
+      });
+      if (!response.ok) {
+        throw new Error('Gagal menghubungi pelayan AI OCR.');
+      }
+      const data = await response.json();
+      setStoreName(data.storeName || 'Kedai / Pembekal Am');
+      setReceiptNumber(data.receiptNumber || '');
+      setPurchaseDate(data.purchaseDate || toISODate(new Date()));
+      setSubtotal(Number(data.subtotal || 0));
+      setTax(Number(data.tax || 0));
+      setDiscount(Number(data.discount || 0));
+      setGrandTotal(Number(data.grandTotal || 0));
+      setItems(
+        (data.items || []).map((i: any) => ({
+          name: i.name || 'Barang Resit',
+          quantity: Number(i.quantity || 1),
+          unitPrice: Number(i.unitPrice || 0),
+          totalPrice: Number(i.totalPrice || (i.quantity || 1) * (i.unitPrice || 0)),
+          category: OFFICIAL_CATEGORIES.includes(i.category) ? i.category : 'Lain-lain',
+          subcategory: i.subcategory || 'Am',
+          confidence: Number(i.confidence || 0.9),
+        }))
+      );
+      setProcessingStatus('review_required');
+      if (cameraActive) stopCamera();
+    } catch (err) {
+      setProcessingStatus('failed');
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Pemprosesan AI gagal.',
+      });
+    }
+  };
+
+  const handleStartManualKeyIn = () => {
+    setStoreName('');
+    setReceiptNumber('');
+    setPurchaseDate(toISODate(new Date()));
+    setSubtotal(0);
+    setTax(0);
+    setDiscount(0);
+    setGrandTotal(0);
+    setItems([
+      {
+        name: 'Item Baharu',
+        quantity: 1,
+        unitPrice: 0,
+        totalPrice: 0,
+        category: 'Barangan Dapur',
+        subcategory: 'Am',
+        confidence: 1.0,
+      },
+    ]);
+    setProcessingStatus('review_required');
+  };
+
+  // Math recalculation
+  useEffect(() => {
+    const calcSub = items.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
+    setSubtotal(calcSub);
+    const calculatedGrand = calcSub + tax - discount;
+    setGrandTotal(Math.max(0, calculatedGrand));
+  }, [items, tax, discount]);
+
+  const handleItemChange = (index: number, field: keyof ReceiptItemInput, value: any) => {
+    setItems((prev) => {
+      const next = [...prev];
+      const item = { ...next[index], [field]: value };
+      if (field === 'quantity' || field === 'unitPrice') {
+        item.totalPrice = Number((item.quantity * item.unitPrice).toFixed(2));
+      }
+      next[index] = item;
+      return next;
+    });
+  };
+
+  const addItemRow = () => {
+    setItems((prev) => [
+      ...prev,
+      {
+        name: 'Item Baharu',
+        quantity: 1,
+        unitPrice: 0,
+        totalPrice: 0,
+        category: 'Barangan Dapur',
+        subcategory: 'Am',
+        confidence: 1.0,
+      },
+    ]);
+  };
+
+  const removeItemRow = (index: number) => {
+    setItems((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleSaveApprovedReceipt = async () => {
+    if (!family || !profile) return;
+    if (!storeName.trim()) {
+      setFeedback({ type: 'error', message: 'Sila masukkan nama kedai atau pembekal.' });
+      return;
+    }
+    if (items.length === 0) {
+      setFeedback({ type: 'error', message: 'Sila masukkan sekurang-kurangnya satu senarai barang.' });
+      return;
+    }
+
+    setProcessingStatus('uploading');
+    try {
+      let receiptImageUrl = '';
+      const storage = getStorage();
+      const receiptIdDocRef = doc(collection(db, 'receipts'));
+      const receiptId = receiptIdDocRef.id;
+
+      if (capturedImages.length > 0) {
+        const storageRef = ref(storage, `families/${family.id}/receipts/${receiptId}/page_0.jpg`);
+        await uploadString(storageRef, capturedImages[0], 'data_url');
+        receiptImageUrl = await getDownloadURL(storageRef);
+      } else if (uploadedFile) {
+        const storageRef = ref(storage, `families/${family.id}/receipts/${receiptId}/${uploadedFile.name}`);
+        await uploadString(storageRef, uploadedFile.base64, 'base64', {
+          contentType: uploadedFile.type,
+        });
+        receiptImageUrl = await getDownloadURL(storageRef);
+      }
+
+      // 1. Save Receipt Header to Firestore
+      await addDoc(collection(db, 'receipts'), {
+        familyId: family.id,
+        memberUids: family.memberUids,
+        storeName: storeName.trim(),
+        receiptNumber: receiptNumber.trim() || undefined,
+        purchaseDate,
+        subtotal,
+        tax,
+        discount,
+        grandTotal,
+        receiptImageUrl: receiptImageUrl || undefined,
+        status: 'approved',
+        notes: notes.trim() || undefined,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        createdBy: profile.uid,
+      });
+
+      // 2. Save items & integrate with Purchases / Assets / Maintenance / Usage
+      for (const item of items) {
+        await addDoc(collection(db, 'receiptItems'), {
+          familyId: family.id,
+          memberUids: family.memberUids,
+          receiptId,
+          itemName: item.name,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          totalPrice: item.totalPrice,
+          category: item.category,
+          subcategory: item.subcategory,
+          createdAt: serverTimestamp(),
+          createdBy: profile.uid,
+        });
+
+        // Push to Purchases module automatically
+        await addDoc(collection(db, 'purchases'), {
+          familyId: family.id,
+          memberUids: family.memberUids,
+          purchaseCode: `BLN-${Math.floor(100000 + Math.random() * 900000)}`,
+          itemName: item.name,
+          purchaseDate,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          totalPrice: item.totalPrice,
+          supplier: storeName.trim(),
+          paymentMethod: 'Tunai / Kad',
+          receiptNumber: receiptNumber.trim() || undefined,
+          receiptUrl: receiptImageUrl || undefined,
+          notes: `Sumber: Resit Pintar (${storeName.trim()})`,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          createdBy: profile.uid,
+        });
+
+        // If user wants to register as Asset and category is Electrical/Electronic/Perabot
+        if (registerAsAsset && ['Alatan Elektrik', 'Alatan Elektronik', 'Perabot'].includes(item.category)) {
+          await addDoc(collection(db, 'assets'), {
+            familyId: family.id,
+            memberUids: family.memberUids,
+            assetCode: `AST-${Math.floor(100000 + Math.random() * 900000)}`,
+            name: item.name,
+            categoryId: item.category,
+            categoryName: item.category,
+            subcategory: item.subcategory,
+            purchaseDate,
+            purchasePrice: item.totalPrice,
+            supplier: storeName.trim(),
+            status: 'Aktif',
+            description: `Didaftarkan melalui Pusat Resit Pintar`,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+            createdBy: profile.uid,
+          });
+        }
+
+        // If LPG / Tong Gas -> create Usage Log
+        if (item.category === 'LPG / Tong Gas') {
+          await addDoc(collection(db, 'usageLogs'), {
+            familyId: family.id,
+            memberUids: family.memberUids,
+            assetId: 'lpg_tong_gas_default',
+            usageType: 'GAS_LPG',
+            usageDate: purchaseDate,
+            quantity: item.quantity,
+            unit: 'Tong',
+            cost: item.totalPrice,
+            notes: `Pembelian tong gas daripada resit ${storeName.trim()}`,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+            createdBy: profile.uid,
+          });
+        }
+      }
+
+      setProcessingStatus('approved');
+      setFeedback({
+        type: 'success',
+        message: 'Resit berjaya disahkan dan direkodkan ke modul Pembelian & kewangan keluarga!',
+      });
+      setTimeout(() => {
+        navigate('/pembelian');
+      }, 1500);
+    } catch (err) {
+      setProcessingStatus('review_required');
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Gagal menyimpan rekod resit.',
+      });
+    }
+  };
+
+  if (!family || !profile) return null;
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div>
+        <h2 className="font-display text-xl font-bold text-slate-900">
+          Pusat Resit Pintar &amp; Pengecaman AI
+        </h2>
+        <p className="text-sm text-slate-600 mt-0.5">
+          Imbas gambar resit, muat naik fail PDF/gambar, atau masukkan butiran secara manual. AI akan mengekstrak barang dan mengelaskannya secara automatik.
+        </p>
+      </div>
+
+      {feedback && (
+        <div
+          role="status"
+          className={`p-3.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-3 ${
+            feedback.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          <span>{feedback.message}</span>
+          <button type="button" onClick={() => setFeedback(null)} aria-label="Tutup mesej">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {processingStatus === 'idle' && (
+        <div className="space-y-5">
+          {/* Tabs */}
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200">
+            {[
+              { id: 'KAMERA', label: '1. Ambil Gambar Resit', icon: Camera },
+              { id: 'UPLOAD', label: '2. Muat Naik Fail Resit', icon: Upload },
+              { id: 'MANUAL', label: '3. Key In Manual', icon: FileText },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(tab.id as any);
+                    if (tab.id !== 'KAMERA' && cameraActive) stopCamera();
+                  }}
+                  className={`inline-flex items-center gap-2 px-4 py-3 text-xs font-semibold border-b-2 transition-colors min-h-[44px] ${
+                    activeTab === tab.id
+                      ? 'border-emerald-600 text-emerald-700'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Tab 1: Kamera */}
+          {activeTab === 'KAMERA' && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <div className="text-sm font-bold text-slate-800">Tangkap Gambar Resit Menggunakan Kamera Peranti</div>
+              <p className="text-xs text-slate-500">
+                Arahkan kamera ke arah resit pembelian. Anda boleh mengambil beberapa halaman gambar jika resit panjang.
+              </p>
+
+              {!cameraActive ? (
+                <div className="text-center py-8 border-2 border-dashed border-slate-200 rounded-xl">
+                  <Camera className="w-12 h-12 text-slate-300 mx-auto mb-3" />
+                  <button
+                    type="button"
+                    onClick={startCamera}
+                    className="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                  >
+                    Buka Kamera Peranti
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="relative rounded-xl overflow-hidden bg-black aspect-video max-h-96 flex items-center justify-center">
+                    <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
+                  </div>
+                  <div className="flex items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={capturePhoto}
+                      className="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm"
+                    >
+                      Ambil Gambar / Halaman Ini
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopCamera}
+                      className="px-4 py-2.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold"
+                    >
+                      Tutup Kamera
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {capturedImages.length > 0 && (
+                <div className="pt-4 border-t border-slate-100 space-y-3">
+                  <div className="text-xs font-semibold text-slate-700">
+                    Halaman Resit Ditangkap ({capturedImages.length}):
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {capturedImages.map((img, idx) => (
+                      <div key={idx} className="relative rounded-lg border border-slate-200 overflow-hidden aspect-square bg-slate-50">
+                        <img src={img} alt={`Resit ${idx + 1}`} className="w-full h-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => removeCapturedImage(idx)}
+                          className="absolute top-1 right-1 p-1 rounded-full bg-red-600 text-white"
+                          aria-label="Buang gambar"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="pt-2 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => processReceiptWithAI(capturedImages[0].split(',')[1], 'image/jpeg')}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                    >
+                      <span>Proses Resit dengan AI OCR</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Tab 2: Upload Fail */}
+          {activeTab === 'UPLOAD' && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <div className="text-sm font-bold text-slate-800">Muat Naik Gambar atau PDF Resit</div>
+              <p className="text-xs text-slate-500">Format yang disokong: JPG, JPEG, PNG, dan PDF (Maks. 15MB).</p>
+
+              {!uploadedFile ? (
+                <label className="border-2 border-dashed border-slate-300 hover:border-emerald-500 rounded-xl p-8 flex flex-col items-center justify-center cursor-pointer bg-slate-50 transition-colors">
+                  <Upload className="w-10 h-10 text-slate-400 mb-2" />
+                  <span className="text-xs font-semibold text-slate-700">Klik untuk pilih fail resit</span>
+                  <span className="text-[11px] text-slate-400 mt-1">atau seret fail ke sini</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,application/pdf"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                </label>
+              ) : (
+                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <FileText className="w-8 h-8 text-emerald-600 shrink-0" />
+                    <div>
+                      <div className="text-xs font-semibold text-slate-900">{uploadedFile.name}</div>
+                      <div className="text-[11px] text-slate-500">Fail sedia untuk diproses</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setUploadedFile(null)}
+                      className="px-3 py-1.5 rounded border border-slate-300 text-xs font-medium text-slate-700 hover:bg-white"
+                    >
+                      Ganti Fail
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => processReceiptWithAI(uploadedFile.base64, uploadedFile.type)}
+                      className="px-4 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-xs font-semibold text-white"
+                    >
+                      Proses AI OCR
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Tab 3: Manual Key-in */}
+          {activeTab === 'MANUAL' && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <div className="text-sm font-bold text-slate-800">Key-in Butiran Resit Secara Manual</div>
+              <p className="text-xs text-slate-500">Masukkan butiran kedai dan senarai barang tanpa menggunakan AI OCR.</p>
+              <button
+                type="button"
+                onClick={handleStartManualKeyIn}
+                className="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+              >
+                Mula Borang Manual
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {processingStatus === 'processing' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-3">
+          <RefreshCw className="w-10 h-10 text-emerald-600 animate-spin mx-auto" />
+          <div className="text-sm font-bold text-slate-900">AI Sedang Membaca &amp; Mengelaskan Resit...</div>
+          <p className="text-xs text-slate-500">Mengekstrak nama kedai, tarikh, senarai barang dan kategori secara pintar.</p>
+        </div>
+      )}
+
+      {/* Review Before Save Table */}
+      {processingStatus === 'review_required' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Semakan Sebelum Simpan (Review Before Save)</h3>
+              <p className="text-xs text-slate-500 mt-0.5">Sila semak, betulkan harga atau kategori item sebelum mengesahkan transaksi.</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setProcessingStatus('idle')}
+                className="px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Batal / Mula Semula
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveApprovedReceipt}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+              >
+                <Save className="w-4 h-4" />
+                <span>Sahkan &amp; Simpan Transaksi</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Kedai / Pembekal *</label>
+              <input
+                type="text"
+                value={storeName}
+                onChange={(e) => setStoreName(e.target.value)}
+                placeholder="Contoh: Lotus's / Mydin / Kedai Elektrik"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Tarikh Pembelian *</label>
+              <input
+                type="date"
+                value={purchaseDate}
+                onChange={(e) => setPurchaseDate(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">No. Resit (Pilihan)</label>
+              <input
+                type="text"
+                value={receiptNumber}
+                onChange={(e) => setReceiptNumber(e.target.value)}
+                placeholder="cth: INV-98231"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+              />
+            </div>
+          </div>
+
+          {/* Items Table */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600">Senarai Barang &amp; Pengelasan AI</h4>
+              <button
+                type="button"
+                onClick={addItemRow}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+              >
+                <Plus className="w-3.5 h-3.5" /> Tambah Barang
+              </button>
+            </div>
+
+            <div className="border border-slate-200 rounded-xl overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
+                    <th className="py-2.5 px-3">Nama Barang</th>
+                    <th className="py-2.5 px-3 text-right w-20">Kuantiti</th>
+                    <th className="py-2.5 px-3 text-right w-28">Harga Seunit (RM)</th>
+                    <th className="py-2.5 px-3 text-right w-28">Jumlah (RM)</th>
+                    <th className="py-2.5 px-3 w-48">Kategori Rasmi</th>
+                    <th className="py-2.5 px-3 text-center w-16">Tindakan</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {items.map((it, idx) => (
+                    <tr key={idx} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 px-3">
+                        <input
+                          type="text"
+                          value={it.name}
+                          onChange={(e) => handleItemChange(idx, 'name', e.target.value)}
+                          className="w-full px-2 py-1 border border-slate-300 rounded text-xs font-medium text-slate-900"
+                        />
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          value={it.quantity}
+                          onChange={(e) => handleItemChange(idx, 'quantity', Number(e.target.value))}
+                          className="w-full px-2 py-1 border border-slate-300 rounded text-xs font-mono text-right"
+                        />
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={it.unitPrice}
+                          onChange={(e) => handleItemChange(idx, 'unitPrice', Number(e.target.value))}
+                          className="w-full px-2 py-1 border border-slate-300 rounded text-xs font-mono text-right"
+                        />
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900 tabular-nums">
+                        {formatRM(it.totalPrice)}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <select
+                          value={it.category}
+                          onChange={(e) => handleItemChange(idx, 'category', e.target.value)}
+                          className="w-full px-2 py-1 border border-slate-300 rounded text-xs bg-white"
+                        >
+                          {OFFICIAL_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="py-2.5 px-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => removeItemRow(idx)}
+                          className="p-1 rounded text-red-600 hover:bg-red-50"
+                          aria-label="Buang baris"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Totals & Tax Calculation */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">Cukai (RM)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={tax}
+                    onChange={(e) => setTax(Number(e.target.value))}
+                    className="w-28 px-2 py-1 text-xs border border-slate-300 rounded font-mono text-right"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">Diskaun (RM)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={discount}
+                    onChange={(e) => setDiscount(Number(e.target.value))}
+                    className="w-28 px-2 py-1 text-xs border border-slate-300 rounded font-mono text-right"
+                  />
+                </div>
+              </div>
+
+              <div className="text-right space-y-1">
+                <div className="text-xs text-slate-600">
+                  Subjumlah Barang: <span className="font-mono font-semibold">{formatRM(subtotal)}</span>
+                </div>
+                <div className="text-base font-bold text-slate-900">
+                  Jumlah Keseluruhan: <span className="font-mono text-emerald-700">{formatRM(grandTotal)}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Optional Asset Registration Checkbox */}
+            <div className="pt-2">
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs">
+                <input
+                  type="checkbox"
+                  checked={registerAsAsset}
+                  onChange={(e) => setRegisterAsAsset(e.target.checked)}
+                  className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 w-4 h-4"
+                />
+                <span className="text-slate-700 font-medium">
+                  Daftarkan juga item Alatan Elektrik / Elektronik / Perabot sebagai Aset Keluarga rasmi
+                </span>
+              </label>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
