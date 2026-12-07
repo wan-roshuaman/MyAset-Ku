@@ -96,9 +96,6 @@ export function ReceiptCenterPage() {
       });
       setStream(mediaStream);
       setCameraActive(true);
-      if (videoRef.current) {
-        videoRef.current.srcObject = mediaStream;
-      }
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -106,6 +103,13 @@ export function ReceiptCenterPage() {
       });
     }
   };
+
+  useEffect(() => {
+    if (cameraActive && stream && videoRef.current) {
+      videoRef.current.srcObject = stream;
+      videoRef.current.play().catch((err) => console.error('Video play error:', err));
+    }
+  }, [cameraActive, stream]);
 
   const stopCamera = () => {
     if (stream) {
@@ -476,7 +480,7 @@ export function ReceiptCenterPage() {
               ) : (
                 <div className="space-y-3">
                   <div className="relative rounded-xl overflow-hidden bg-black aspect-video max-h-96 flex items-center justify-center">
-                    <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
+                    <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
                   </div>
                   <div className="flex items-center justify-center gap-3">
                     <button
