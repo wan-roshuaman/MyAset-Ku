@@ -970,3 +970,56 @@ export function subscribeAuditLogs(
   );
 }
 
+export async function syncOfficialCategories(
+  family: Family,
+  actor: UserProfile,
+  currentCategories: Category[]
+): Promise<number> {
+  const existingByCode = new Map<string, Category>();
+  for (const c of currentCategories) {
+    existingByCode.set(c.code.toUpperCase(), c);
+  }
+
+  const batch = writeBatch(db);
+  let count = 0;
+
+  for (const seed of DEFAULT_CATEGORIES) {
+    const existing = existingByCode.get(seed.code.toUpperCase());
+    if (existing) {
+      batch.update(doc(db, 'categories', existing.id), {
+        name: seed.name,
+        description: seed.description,
+        icon: seed.icon,
+        subcategories: seed.subcategories,
+        sortOrder: seed.sortOrder,
+        updatedAt: serverTimestamp(),
+      });
+      count++;
+    } else {
+      const catId = generateId(`cat_${sanitizeIdPart(seed.code.toLowerCase())}`);
+      batch.set(doc(db, 'categories', catId), {
+        familyId: family.id,
+        memberUids: family.memberUids,
+        name: seed.name,
+        code: seed.code,
+        description: seed.description,
+        icon: seed.icon,
+        subcategories: seed.subcategories,
+        isArchived: false,
+        sortOrder: seed.sortOrder,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        createdBy: actor.uid,
+      });
+      count++;
+    }
+  }
+
+  try {
+    await batch.commit();
+    return count;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'categories');
+  }
+}
+

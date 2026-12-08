@@ -6,6 +6,7 @@ import {
   FolderPlus,
   Layers,
   Plus,
+  RefreshCw,
   Search,
   X,
 } from 'lucide-react';
@@ -13,6 +14,7 @@ import { useAuth } from '../contexts/AuthContext';
 import {
   createCategory,
   subscribeCategories,
+  syncOfficialCategories,
   toggleArchiveCategory,
   updateCategory,
 } from '../services/firestoreService';
@@ -172,6 +174,28 @@ export function CategoriesPage() {
 
 
 
+  const [syncing, setSyncing] = useState(false);
+
+  const handleSyncCategories = async () => {
+    if (!family || !profile || !isAdmin) return;
+    setSyncing(true);
+    setFeedback(null);
+    try {
+      const count = await syncOfficialCategories(family, profile, categories);
+      setFeedback({
+        type: 'success',
+        message: `${count} kategori rasmi telah berjaya diselaraskan dan dikemas kini ke database!`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Gagal menyelaraskan kategori.',
+      });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -186,6 +210,15 @@ export function CategoriesPage() {
 
         {isAdmin && (
           <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleSyncCategories}
+              disabled={syncing}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors whitespace-nowrap min-h-[40px]"
+            >
+              <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+              <span>Selaraskan 14 Kategori Rasmi</span>
+            </button>
             <button
               type="button"
               onClick={openCreateModal}

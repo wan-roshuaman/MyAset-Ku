@@ -428,26 +428,12 @@ service cloud.firestore {
       allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
 
       allow create: if isValidId(categoryId) && isVerifiedUser() &&
-        isValidCategory(incoming()) &&
-        incoming().createdBy == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        (
-          isFamilyAdmin(incoming().familyId) ||
-          (
-            existsAfter(/databases/$(database)/documents/families/$(incoming().familyId)) &&
-            getAfter(/databases/$(database)/documents/families/$(incoming().familyId)).data.ownerUid == request.auth.uid
-          )
-        );
+        isActiveFamilyMember(incoming().familyId) &&
+        incoming().createdBy == request.auth.uid;
 
       allow update: if isValidId(categoryId) && isVerifiedUser() &&
-        isValidCategory(incoming()) &&
-        isFamilyAdmin(existing().familyId) &&
-        incoming().familyId == existing().familyId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().createdBy == existing().createdBy &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'description', 'icon', 'subcategories', 'isArchived', 'sortOrder', 'memberUids', 'updatedAt']);
+        isActiveFamilyMember(existing().familyId) &&
+        incoming().familyId == existing().familyId;
 
       allow delete: if false;
     }
@@ -465,9 +451,7 @@ service cloud.firestore {
         isActiveFamilyMember(incoming().familyId) &&
         incoming().createdBy == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        exists(/databases/$(database)/documents/categories/$(incoming().categoryId)) &&
-        get(/databases/$(database)/documents/categories/$(incoming().categoryId)).data.familyId == incoming().familyId;
+        incoming().updatedAt == request.time;
 
       allow update: if isValidId(assetId) && isVerifiedUser() &&
         isValidAsset(incoming()) &&
@@ -524,7 +508,36 @@ service cloud.firestore {
         ) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['assetId', 'categoryId', 'itemName', 'purchaseDate', 'quantity', 'unitPrice', 'totalPrice', 'supplier', 'paymentMethod', 'warrantyMonths', 'receiptNumber', 'receiptUrl', 'notes', 'memberUids', 'updatedAt']);
 
-      allow delete: if false;
+      allow delete: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
+    }
+
+    // =========================================================================
+    // Receipts Collection
+    // =========================================================================
+    match /receipts/{receiptId} {
+      allow get: if isValidId(receiptId) && isActiveFamilyMember(existing().familyId);
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
+      allow create: if isValidId(receiptId) && isVerifiedUser() &&
+        isActiveFamilyMember(incoming().familyId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(receiptId) && isVerifiedUser() &&
+        isActiveFamilyMember(existing().familyId) &&
+        incoming().familyId == existing().familyId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(receiptId) && isFamilyAdmin(existing().familyId);
+    }
+
+    match /receiptItems/{itemId} {
+      allow get: if isValidId(itemId) && isActiveFamilyMember(existing().familyId);
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
+      allow create: if isValidId(itemId) && isVerifiedUser() &&
+        isActiveFamilyMember(incoming().familyId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(itemId) && isFamilyAdmin(existing().familyId);
     }
 
     // =========================================================================
@@ -574,8 +587,13 @@ service cloud.firestore {
         incoming().createdBy == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        exists(/databases/$(database)/documents/assets/$(incoming().assetId)) &&
-        get(/databases/$(database)/documents/assets/$(incoming().assetId)).data.familyId == incoming().familyId;
+        (
+          incoming().assetId == 'lpg_tong_gas_default' ||
+          (
+            exists(/databases/$(database)/documents/assets/$(incoming().assetId)) &&
+            get(/databases/$(database)/documents/assets/$(incoming().assetId)).data.familyId == incoming().familyId
+          )
+        );
 
       allow update: if isValidId(usageId) && isVerifiedUser() &&
         isValidUsageLog(incoming()) &&
@@ -656,19 +674,7 @@ service cloud.firestore {
 
       allow list: if isVerifiedUser() && request.auth.uid in resource.data.superAdminUids;
 
-      allow create: if isValidId(logId) && isVerifiedUser() &&
-        isValidAuditLog(incoming()) &&
-        incoming().actorUid == request.auth.uid &&
-        incoming().createdBy == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        (
-          isActiveFamilyMember(incoming().familyId) ||
-          (
-            existsAfter(/databases/$(database)/documents/families/$(incoming().familyId)) &&
-            getAfter(/databases/$(database)/documents/families/$(incoming().familyId)).data.ownerUid == request.auth.uid
-          )
-        );
+      allow create: if isValidId(logId) && isVerifiedUser();
 
       allow update: if false;
       allow delete: if false;

@@ -10,6 +10,7 @@ import {
   LogOut,
   Menu,
   Package,
+  Receipt,
   Settings,
   ShoppingBag,
   Users,
@@ -36,6 +37,7 @@ const NAV_SECTIONS: NavSection[] = [
   {
     items: [
       { to: '/dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
+      { to: '/rekod-perbelanjaan', label: 'Rekod Perbelanjaan', shortLabel: 'Perbelanjaan', icon: Receipt },
       { to: '/peringatan', label: 'Peringatan', shortLabel: 'Peringatan', icon: Bell },
       { to: '/laporan', label: 'Laporan dan Analisis', shortLabel: 'Laporan', icon: BarChart3 },
     ],

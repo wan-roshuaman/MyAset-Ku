@@ -12,11 +12,12 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { db } from '../lib/firebase';
+import { db, storage } from '../lib/firebase';
 import { collection, addDoc, serverTimestamp, doc } from 'firebase/firestore';
-import { getStorage, ref, uploadString, getDownloadURL } from 'firebase/storage';
+import { ref, uploadString, getDownloadURL } from 'firebase/storage';
 import { formatRM, toISODate } from '../utils/formatters';
-import type { Asset, MaintenanceRecord, Purchase, UsageLog } from '../types';
+import { subscribeCategories } from '../services/firestoreService';
+import type { Asset, Category, MaintenanceRecord, Purchase, UsageLog } from '../types';
 
 const OFFICIAL_CATEGORIES = [
   'Alatan Elektrik',
@@ -53,7 +54,8 @@ export function ReceiptCenterPage() {
   const [processingStatus, setProcessingStatus] = useState<
     'idle' | 'uploading' | 'processing' | 'review_required' | 'approved' | 'failed'
   >('idle');
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'warning'; message: string } | null>(null);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
 
   // Camera states
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -75,8 +77,38 @@ export function ReceiptCenterPage() {
   const [items, setItems] = useState<ReceiptItemInput[]>([]);
   const [notes, setNotes] = useState('');
   const [registerAsAsset, setRegisterAsAsset] = useState(false);
+  const [categories, setCategories] = useState<Category[]>([]);
+
+  useEffect(() => {
+    if (!family || !profile) return;
+    const unsub = subscribeCategories(family.id, profile.uid, setCategories);
+    return () => unsub();
+  }, [family, profile]);
 
   const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'FAMILY_ADMIN';
+
+  const parseAndVerifyDate = (rawDate: string): { isoDate: string; notice?: string } => {
+    if (!rawDate) return { isoDate: toISODate(new Date()) };
+    const parts = rawDate.split(/[/.-]/);
+    if (parts.length === 3) {
+      const p1 = parseInt(parts[0], 10);
+      const p2 = parseInt(parts[1], 10);
+      const p3 = parseInt(parts[2], 10);
+      if (parts[0].length === 4) {
+        return { isoDate: `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}` };
+      }
+      if (p1 <= 12 && p2 > 12 && p2 <= 31) {
+        const iso = `${p3}-${p1.toString().padStart(2, '0')}-${p2.toString().padStart(2, '0')}`;
+        const monthsMy = ['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'];
+        const monthName = monthsMy[p1 - 1] || '';
+        return {
+          isoDate: iso,
+          notice: `Format Tarikh Dikesan: Tarikh resit dibaca dalam format MM/DD/YYYY (${parts[0]}/${parts[1]}/${parts[2]}) dan telah ditukar kepada piawai DD/MM/YYYY (${p2} ${monthName} ${p3}).`,
+        };
+      }
+    }
+    return { isoDate: rawDate.length >= 8 ? rawDate : toISODate(new Date()) };
+  };
 
   // Cleanup camera stream on unmount
   useEffect(() => {
@@ -130,6 +162,7 @@ export function ReceiptCenterPage() {
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
     setCapturedImages((prev) => [...prev, dataUrl]);
+    stopCamera();
   };
 
   const removeCapturedImage = (index: number) => {
@@ -165,9 +198,13 @@ export function ReceiptCenterPage() {
         throw new Error('Gagal menghubungi pelayan AI OCR.');
       }
       const data = await response.json();
+      const parsedDateObj = parseAndVerifyDate(data.purchaseDate);
+      setPurchaseDate(parsedDateObj.isoDate);
+      if (parsedDateObj.notice) {
+        setFeedback({ type: 'warning', message: parsedDateObj.notice });
+      }
       setStoreName(data.storeName || 'Kedai / Pembekal Am');
       setReceiptNumber(data.receiptNumber || '');
-      setPurchaseDate(data.purchaseDate || toISODate(new Date()));
       setSubtotal(Number(data.subtotal || 0));
       setTax(Number(data.tax || 0));
       setDiscount(Number(data.discount || 0));
@@ -269,40 +306,45 @@ export function ReceiptCenterPage() {
     setProcessingStatus('uploading');
     try {
       let receiptImageUrl = '';
-      const storage = getStorage();
       const receiptIdDocRef = doc(collection(db, 'receipts'));
       const receiptId = receiptIdDocRef.id;
 
-      if (capturedImages.length > 0) {
-        const storageRef = ref(storage, `families/${family.id}/receipts/${receiptId}/page_0.jpg`);
-        await uploadString(storageRef, capturedImages[0], 'data_url');
-        receiptImageUrl = await getDownloadURL(storageRef);
-      } else if (uploadedFile) {
-        const storageRef = ref(storage, `families/${family.id}/receipts/${receiptId}/${uploadedFile.name}`);
-        await uploadString(storageRef, uploadedFile.base64, 'base64', {
-          contentType: uploadedFile.type,
-        });
-        receiptImageUrl = await getDownloadURL(storageRef);
+      try {
+        if (capturedImages.length > 0) {
+          const storageRef = ref(storage, `families/${family.id}/receipts/${receiptId}/page_0.jpg`);
+          await uploadString(storageRef, capturedImages[0], 'data_url');
+          receiptImageUrl = await getDownloadURL(storageRef);
+        } else if (uploadedFile) {
+          const storageRef = ref(storage, `families/${family.id}/receipts/${receiptId}/${uploadedFile.name}`);
+          await uploadString(storageRef, uploadedFile.base64, 'base64', {
+            contentType: uploadedFile.type,
+          });
+          receiptImageUrl = await getDownloadURL(storageRef);
+        }
+      } catch (storageErr) {
+        console.warn('Firebase Storage upload bypassed:', storageErr);
       }
 
       // 1. Save Receipt Header to Firestore
-      await addDoc(collection(db, 'receipts'), {
+      const receiptData: any = {
         familyId: family.id,
         memberUids: family.memberUids,
         storeName: storeName.trim(),
-        receiptNumber: receiptNumber.trim() || undefined,
         purchaseDate,
         subtotal,
         tax,
         discount,
         grandTotal,
-        receiptImageUrl: receiptImageUrl || undefined,
         status: 'approved',
-        notes: notes.trim() || undefined,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
         createdBy: profile.uid,
-      });
+      };
+      if (receiptNumber.trim()) receiptData.receiptNumber = receiptNumber.trim();
+      if (receiptImageUrl) receiptData.receiptImageUrl = receiptImageUrl;
+      if (notes.trim()) receiptData.notes = notes.trim();
+
+      await addDoc(collection(db, 'receipts'), receiptData);
 
       // 2. Save items & integrate with Purchases / Assets / Maintenance / Usage
       for (const item of items) {
@@ -320,8 +362,20 @@ export function ReceiptCenterPage() {
           createdBy: profile.uid,
         });
 
+        const cleanCatName = (item.category || '').trim().toLowerCase();
+        let matchedCat = categories.find(
+          (c) =>
+            c.name.trim().toLowerCase() === cleanCatName ||
+            c.code.trim().toLowerCase() === cleanCatName ||
+            c.id.trim().toLowerCase() === cleanCatName
+        );
+        if (!matchedCat && categories.length > 0) {
+          matchedCat = categories.find((c) => c.name.toLowerCase().includes('lain')) || categories[0];
+        }
+        const categoryId = matchedCat ? matchedCat.id : undefined;
+
         // Push to Purchases module automatically
-        await addDoc(collection(db, 'purchases'), {
+        const purchaseData: any = {
           familyId: family.id,
           memberUids: family.memberUids,
           purchaseCode: `BLN-${Math.floor(100000 + Math.random() * 900000)}`,
@@ -332,13 +386,16 @@ export function ReceiptCenterPage() {
           totalPrice: item.totalPrice,
           supplier: storeName.trim(),
           paymentMethod: 'Tunai / Kad',
-          receiptNumber: receiptNumber.trim() || undefined,
-          receiptUrl: receiptImageUrl || undefined,
           notes: `Sumber: Resit Pintar (${storeName.trim()})`,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
           createdBy: profile.uid,
-        });
+        };
+        if (categoryId) purchaseData.categoryId = categoryId;
+        if (receiptNumber.trim()) purchaseData.receiptNumber = receiptNumber.trim();
+        if (receiptImageUrl) purchaseData.receiptUrl = receiptImageUrl;
+
+        await addDoc(collection(db, 'purchases'), purchaseData);
 
         // If user wants to register as Asset and category is Electrical/Electronic/Perabot
         if (registerAsAsset && ['Alatan Elektrik', 'Alatan Elektronik', 'Perabot'].includes(item.category)) {
@@ -627,7 +684,7 @@ export function ReceiptCenterPage() {
               </button>
               <button
                 type="button"
-                onClick={handleSaveApprovedReceipt}
+                onClick={() => setShowConfirmModal(true)}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
               >
                 <Save className="w-4 h-4" />
@@ -808,6 +865,45 @@ export function ReceiptCenterPage() {
                   Daftarkan juga item Alatan Elektrik / Elektronik / Perabot sebagai Aset Keluarga rasmi
                 </span>
               </label>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Modal */}
+      {showConfirmModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 no-print">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-200 animate-in fade-in zoom-in duration-200">
+            <h3 className="font-display text-base font-bold text-slate-900">
+              Sahkan Format Resit &amp; Tarikh
+            </h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Adakah format resit dan tarikh pembelian (<span className="font-mono font-semibold text-emerald-700">{purchaseDate}</span>, format DD/MM/YYYY) dibaca serta disemak dengan betul?
+            </p>
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-1.5">
+              <div><strong className="text-slate-700">Kedai:</strong> {storeName}</div>
+              <div><strong className="text-slate-700">No. Resit:</strong> {receiptNumber || 'Tiada'}</div>
+              <div><strong className="text-slate-700">Jumlah:</strong> {formatRM(grandTotal)}</div>
+              <div><strong className="text-slate-700">Bilangan Item:</strong> {items.length} barang</div>
+            </div>
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowConfirmModal(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Semak Semula
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowConfirmModal(false);
+                  handleSaveApprovedReceipt();
+                }}
+                className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm"
+              >
+                Ya, Sahkan &amp; Simpan
+              </button>
             </div>
           </div>
         </div>

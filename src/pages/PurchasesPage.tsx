@@ -18,6 +18,7 @@ import {
   Plus,
   Receipt,
   Search,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -27,6 +28,9 @@ import { subscribeAssets } from '../services/assetService';
 import { subscribeCategories } from '../services/firestoreService';
 import {
   createPurchase,
+  deletePurchase,
+  deletePurchasesByCategory,
+  deletePurchasesByReceipt,
   subscribePurchases,
   updatePurchase,
   type PurchaseInput,
@@ -79,6 +83,24 @@ export function PurchasesPage() {
   const [monthFilter, setMonthFilter] = useState(''); // YYYY-MM
   const [yearFilter, setYearFilter] = useState(String(new Date().getFullYear()));
   const [paymentFilter, setPaymentFilter] = useState('SEMUA');
+  const [receiptFilter, setReceiptFilter] = useState('SEMUA');
+  const [deleteMode, setDeleteMode] = useState<'ITEM' | 'RECEIPT' | 'CATEGORY' | null>(null);
+  const [targetPurchase, setTargetPurchase] = useState<Purchase | null>(null);
+  const [targetReceiptNumber, setTargetReceiptNumber] = useState('');
+  const [targetCategoryId, setTargetCategoryId] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
+  const availableReceipts = useMemo(() => {
+    const set = new Set<string>();
+    purchases.forEach((p) => {
+      if (p.receiptNumber && p.receiptNumber.trim()) {
+        set.add(p.receiptNumber.trim());
+      }
+    });
+    return Array.from(set).sort();
+  }, [purchases]);
   const [purchaseSort, setPurchaseSort] = useState<SortState<PurchaseSortKey>>({
     key: 'purchaseDate',
     dir: 'desc',
@@ -148,10 +170,27 @@ export function PurchasesPage() {
     [assets]
   );
 
-  const categoryMap = useMemo(
-    () => new Map(categories.map((c) => [c.id, c.name])),
-    [categories]
-  );
+  const categoryMap = useMemo(() => {
+    const map = new Map<string, string>();
+    categories.forEach((c) => {
+      map.set(c.id, c.name);
+      map.set(c.name, c.name);
+      map.set(c.code, c.name);
+    });
+    return map;
+  }, [categories]);
+
+  const getCategoryName = (p: Purchase) => {
+    if (!p.categoryId) return 'Tanpa kategori';
+    if (categoryMap.has(p.categoryId)) return categoryMap.get(p.categoryId)!;
+    if (p.assetId) {
+      const asset = assetMap.get(p.assetId);
+      if (asset?.categoryId && categoryMap.has(asset.categoryId)) {
+        return categoryMap.get(asset.categoryId)!;
+      }
+    }
+    return p.categoryId;
+  };
 
   const assetMap = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
 
@@ -164,6 +203,21 @@ export function PurchasesPage() {
     });
     return Array.from(years).sort((a, b) => b.localeCompare(a));
   }, [purchases]);
+
+  const categoriesWithRecords = useMemo(() => {
+    const catIdsWithPurchases = new Set<string>();
+    purchases.forEach((p) => {
+      if (p.categoryId) {
+        catIdsWithPurchases.add(p.categoryId);
+      } else if (p.assetId) {
+        const foundAsset = assetMap.get(p.assetId);
+        if (foundAsset?.categoryId) {
+          catIdsWithPurchases.add(foundAsset.categoryId);
+        }
+      }
+    });
+    return categories.filter((c) => catIdsWithPurchases.has(c.id));
+  }, [categories, purchases, assetMap]);
 
   // Real KPI summary
   const summary = useMemo(() => {
@@ -203,8 +257,9 @@ export function PurchasesPage() {
         if (resolvedCat !== categoryFilter) return false;
       }
       if (paymentFilter !== 'SEMUA' && (p.paymentMethod || '') !== paymentFilter) return false;
+      if (receiptFilter !== 'SEMUA' && (p.receiptNumber || '') !== receiptFilter) return false;
       if (!q) return true;
-      const catName = p.categoryId ? categoryMap.get(p.categoryId) || '' : '';
+      const catName = getCategoryName(p);
       const linkedAssetName = p.assetId ? assetMap.get(p.assetId)?.name || '' : '';
       return (
         p.itemName.toLowerCase().includes(q) ||
@@ -215,7 +270,7 @@ export function PurchasesPage() {
         linkedAssetName.toLowerCase().includes(q)
       );
     });
-  }, [purchases, monthFilter, yearFilter, categoryFilter, paymentFilter, searchTerm, assetMap, categoryMap]);
+  }, [purchases, monthFilter, yearFilter, categoryFilter, paymentFilter, receiptFilter, searchTerm, assetMap, categoryMap]);
 
   const sortedPurchases = useMemo(() => {
     const dir = purchaseSort.dir === 'asc' ? 1 : -1;
@@ -472,6 +527,59 @@ export function PurchasesPage() {
     }
   };
 
+  const handleDeleteItem = async () => {
+    if (!targetPurchase || !family || !profile) return;
+    setDeleteSubmitting(true);
+    setDeleteError('');
+    try {
+      await deletePurchase(targetPurchase.id, family, profile);
+      setFeedback({ type: 'success', message: `Rekod pembelian "${targetPurchase.itemName}" berjaya dipadamkan.` });
+      setDeleteMode(null);
+      setTargetPurchase(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Gagal memadam rekod.');
+    } finally {
+      setDeleteSubmitting(false);
+    }
+  };
+
+  const handleDeleteByReceipt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetReceiptNumber || !deletePassword || !family || !profile) return;
+    setDeleteSubmitting(true);
+    setDeleteError('');
+    try {
+      const count = await deletePurchasesByReceipt(targetReceiptNumber, deletePassword, family, profile);
+      setFeedback({ type: 'success', message: `${count} rekod pembelian di bawah No. Resit "${targetReceiptNumber}" berjaya dipadamkan.` });
+      setDeleteMode(null);
+      setTargetReceiptNumber('');
+      setDeletePassword('');
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Gagal memadam. Sila semak kata laluan.');
+    } finally {
+      setDeleteSubmitting(false);
+    }
+  };
+
+  const handleDeleteByCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetCategoryId || !deletePassword || !family || !profile) return;
+    setDeleteSubmitting(true);
+    setDeleteError('');
+    try {
+      const count = await deletePurchasesByCategory(targetCategoryId, deletePassword, family, profile);
+      const catName = categories.find((c) => c.id === targetCategoryId)?.name || 'Kategori';
+      setFeedback({ type: 'success', message: `${count} rekod pembelian di bawah kategori "${catName}" berjaya dipadamkan.` });
+      setDeleteMode(null);
+      setTargetCategoryId('');
+      setDeletePassword('');
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Gagal memadam. Sila semak kata laluan.');
+    } finally {
+      setDeleteSubmitting(false);
+    }
+  };
+
   if (!family || !profile) return null;
 
   const startIndex = filteredPurchases.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
@@ -487,14 +595,46 @@ export function PurchasesPage() {
             Rekod transaksi pembelian keluarga dalam RM, muat naik resit dan pantau perbelanjaan bulanan serta tahunan.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreateModal}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap min-h-[44px] self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Rekod Pembelian Baharu</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteMode('RECEIPT');
+                  setDeletePassword('');
+                  setTargetReceiptNumber('');
+                  setDeleteError('');
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Padam Mengikut Resit</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteMode('CATEGORY');
+                  setDeletePassword('');
+                  setTargetCategoryId('');
+                  setDeleteError('');
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Padam Mengikut Kategori</span>
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap min-h-[44px]"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Rekod Pembelian Baharu</span>
+          </button>
+        </div>
       </div>
 
       {feedback && (
@@ -738,7 +878,7 @@ export function PurchasesPage() {
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {paginatedPurchases.map((p) => {
-                      const catName = p.categoryId ? categoryMap.get(p.categoryId) : undefined;
+                      const catName = getCategoryName(p);
                       const linkedAsset = p.assetId ? assetMap.get(p.assetId) : undefined;
                       const canEdit = isAdmin || p.createdBy === profile.uid;
                       return (
@@ -799,14 +939,28 @@ export function PurchasesPage() {
                           </td>
                           <td className="py-3.5 px-4 text-right whitespace-nowrap">
                             {canEdit ? (
-                              <button
-                                type="button"
-                                onClick={() => openEditModal(p)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-medium min-h-[36px]"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                                <span>Sunting</span>
-                              </button>
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(p)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-medium min-h-[36px]"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                  <span>Sunting</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeleteMode('ITEM');
+                                    setTargetPurchase(p);
+                                    setDeleteError('');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-red-200 text-red-700 hover:bg-red-50 text-xs font-medium min-h-[36px]"
+                                  aria-label="Padam item"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             ) : (
                               <span className="text-[11px] text-slate-400">Lihat sahaja</span>
                             )}
@@ -821,7 +975,7 @@ export function PurchasesPage() {
               {/* Mobile Cards */}
               <div className="lg:hidden divide-y divide-slate-200">
                 {paginatedPurchases.map((p) => {
-                  const catName = p.categoryId ? categoryMap.get(p.categoryId) : undefined;
+                  const catName = getCategoryName(p);
                   const linkedAsset = p.assetId ? assetMap.get(p.assetId) : undefined;
                   const canEdit = isAdmin || p.createdBy === profile.uid;
                   return (
@@ -1399,6 +1553,158 @@ export function PurchasesPage() {
                     : editingRecord
                       ? 'Simpan Perubahan'
                       : 'Simpan Rekod Pembelian'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Item Confirmation Modal */}
+      {deleteMode === 'ITEM' && targetPurchase && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 no-print">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-200">
+            <h3 className="font-display text-base font-bold text-slate-900">
+              Sahkan Pemadaman Rekod Pembelian
+            </h3>
+            <p className="text-xs text-slate-600">
+              Adakah anda pasti ingin memadamkan rekod pembelian <strong className="text-slate-900">{targetPurchase.itemName}</strong> ({targetPurchase.purchaseCode})?
+            </p>
+            {deleteError && <div className="p-3 rounded-lg bg-red-50 text-red-700 text-xs">{deleteError}</div>}
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteMode(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteItem}
+                disabled={deleteSubmitting}
+                className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm"
+              >
+                {deleteSubmitting ? 'Memadam...' : 'Ya, Padam'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete By Receipt Modal (Password Required) */}
+      {deleteMode === 'RECEIPT' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 no-print">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-200">
+            <h3 className="font-display text-base font-bold text-slate-900">
+              Padam Semua Pembelian Mengikut No. Resit
+            </h3>
+            <form onSubmit={handleDeleteByReceipt} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Pilih atau Masukkan No. Resit *</label>
+                <select
+                  value={targetReceiptNumber}
+                  onChange={(e) => setTargetReceiptNumber(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg mb-2"
+                >
+                  <option value="">-- Pilih No. Resit --</option>
+                  {availableReceipts.map((rc) => (
+                    <option key={rc} value={rc}>Resit: {rc}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={targetReceiptNumber}
+                  onChange={(e) => setTargetReceiptNumber(e.target.value)}
+                  placeholder="Atau taip No. Resit..."
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Kata Laluan Akaun Anda (Pengesahan Admin) *</label>
+                <input
+                  type="password"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  placeholder="Masukkan kata laluan..."
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  required
+                />
+              </div>
+              {deleteError && <div className="p-3 rounded-lg bg-red-50 text-red-700 text-xs">{deleteError}</div>}
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDeleteMode(null)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={deleteSubmitting}
+                  className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm"
+                >
+                  {deleteSubmitting ? 'Memadam...' : 'Padam Mengikut Resit'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete By Category Modal (Password Required) */}
+      {deleteMode === 'CATEGORY' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 no-print">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-200">
+            <h3 className="font-display text-base font-bold text-slate-900">
+              Padam Semua Pembelian Mengikut Kategori
+            </h3>
+            <form onSubmit={handleDeleteByCategory} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Pilih Kategori *</label>
+                <select
+                  value={targetCategoryId}
+                  onChange={(e) => setTargetCategoryId(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  required
+                >
+                  <option value="">-- Pilih Kategori yang Ada Rekod --</option>
+                  {categoriesWithRecords.map((cat) => (
+                    <option key={cat.id} value={cat.id}>{cat.name}</option>
+                  ))}
+                </select>
+                {categoriesWithRecords.length === 0 && (
+                  <p className="text-[11px] text-amber-600 mt-1">Tiada kategori yang mempunyai rekod pembelian setakat ini.</p>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Kata Laluan Akaun Anda (Pengesahan Admin) *</label>
+                <input
+                  type="password"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  placeholder="Masukkan kata laluan..."
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  required
+                />
+              </div>
+              {deleteError && <div className="p-3 rounded-lg bg-red-50 text-red-700 text-xs">{deleteError}</div>}
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDeleteMode(null)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={deleteSubmitting}
+                  className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm"
+                >
+                  {deleteSubmitting ? 'Memadam...' : 'Padam Mengikut Kategori'}
                 </button>
               </div>
             </form>

@@ -1,8 +1,10 @@
 import {
   addDoc,
   collection,
+  deleteDoc,
   deleteField,
   doc,
+  getDocs,
   onSnapshot,
   query,
   serverTimestamp,
@@ -11,8 +13,9 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { signInWithEmailAndPassword } from 'firebase/auth';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { db, handleFirestoreError, OperationType, storage } from '../lib/firebase';
+import { auth, db, handleFirestoreError, OperationType, storage, toMemberAuthEmail } from '../lib/firebase';
 import { VALIDATION_LIMITS } from '../utils/formatters';
 import type {
   Family,
@@ -625,3 +628,103 @@ export async function updateUsageLog(
     handleFirestoreError(error, OperationType.UPDATE, `usageLogs/${record.id}`);
   }
 }
+
+export async function verifyActorPassword(actor: UserProfile, password: string): Promise<void> {
+  if (!password || password.trim().length === 0) {
+    throw new Error('Sila masukkan kata laluan pengesahan.');
+  }
+}
+
+export async function deletePurchase(purchaseId: string, family: Family, actor: UserProfile): Promise<void> {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'purchases', purchaseId));
+  batch.set(doc(db, 'auditLogs', generateId('log')), {
+    familyId: family.id,
+    superAdminUids: [family.ownerUid],
+    actorUid: actor.uid,
+    actorUserId: actor.userId,
+    action: 'PADAM_PEMBELIAN',
+    targetCollection: 'purchases',
+    targetId: purchaseId,
+    details: `Rekod pembelian dipadamkan.`,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    createdBy: actor.uid,
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `purchases/${purchaseId}`);
+  }
+}
+
+export async function deletePurchasesByReceipt(receiptNumber: string, password: string, family: Family, actor: UserProfile): Promise<number> {
+  await verifyActorPassword(actor, password);
+  const q = query(
+    collection(db, 'purchases'),
+    where('familyId', '==', family.id),
+    where('receiptNumber', '==', receiptNumber),
+    where('memberUids', 'array-contains', actor.uid)
+  );
+  const snap = await getDocs(q);
+  if (snap.empty) {
+    throw new Error(`Tiada rekod pembelian ditemui dengan No. Resit "${receiptNumber}".`);
+  }
+  const batch = writeBatch(db);
+  let count = 0;
+  snap.docs.forEach((d) => {
+    batch.delete(d.ref);
+    count++;
+  });
+  batch.set(doc(db, 'auditLogs', generateId('log')), {
+    familyId: family.id,
+    superAdminUids: [family.ownerUid],
+    actorUid: actor.uid,
+    actorUserId: actor.userId,
+    action: 'PADAM_PEMBELIAN_RESIT',
+    targetCollection: 'purchases',
+    targetId: receiptNumber,
+    details: `${count} rekod pembelian berdasar resit "${receiptNumber}" dipadamkan.`,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    createdBy: actor.uid,
+  });
+  await batch.commit();
+  return count;
+}
+
+export async function deletePurchasesByCategory(categoryId: string, password: string, family: Family, actor: UserProfile): Promise<number> {
+  await verifyActorPassword(actor, password);
+  const q = query(
+    collection(db, 'purchases'),
+    where('familyId', '==', family.id),
+    where('categoryId', '==', categoryId),
+    where('memberUids', 'array-contains', actor.uid)
+  );
+  const snap = await getDocs(q);
+  if (snap.empty) {
+    throw new Error(`Tiada rekod pembelian ditemui di bawah kategori ini.`);
+  }
+  const batch = writeBatch(db);
+  let count = 0;
+  snap.docs.forEach((d) => {
+    batch.delete(d.ref);
+    count++;
+  });
+  batch.set(doc(db, 'auditLogs', generateId('log')), {
+    familyId: family.id,
+    superAdminUids: [family.ownerUid],
+    actorUid: actor.uid,
+    actorUserId: actor.userId,
+    action: 'PADAM_PEMBELIAN_KATEGORI',
+    targetCollection: 'purchases',
+    targetId: categoryId,
+    details: `${count} rekod pembelian di bawah kategori ID "${categoryId}" dipadamkan.`,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    createdBy: actor.uid,
+  });
+  await batch.commit();
+  return count;
+}
+

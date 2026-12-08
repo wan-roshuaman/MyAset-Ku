@@ -18,14 +18,7 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '50mb' }));
 
-  const vite = await createViteServer({
-    server: { middlewareMode: true },
-    appType: 'spa',
-  });
-
-  app.use(vite.middlewares);
-
-  // API Endpoint for AI Receipt OCR & Parsing
+  // API Endpoint for AI Receipt OCR & Parsing (must be before vite.middlewares)
   app.post('/api/receipts/parse', async (req, res) => {
     try {
       const { imageBase64, mimeType } = req.body;
@@ -82,7 +75,7 @@ Pastikan output adalah JSON murni tanpa markdown backticks tambahan jika boleh, 
       };
 
       const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.5-flash-lite',
         contents: { parts: [imagePart, { text: prompt }] },
         config: {
           responseMimeType: 'application/json',
@@ -99,6 +92,13 @@ Pastikan output adalah JSON murni tanpa markdown backticks tambahan jika boleh, 
       return res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memproses resit dengan AI.' });
     }
   });
+
+  const vite = await createViteServer({
+    server: { middlewareMode: true },
+    appType: 'spa',
+  });
+
+  app.use(vite.middlewares);
 
   const port = Number(process.env.PORT || 3000);
   app.listen(port, '0.0.0.0', () => {
