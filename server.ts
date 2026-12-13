@@ -75,22 +75,48 @@ Pastikan output adalah JSON murni tanpa markdown backticks tambahan jika boleh, 
         },
       };
 
-      const response = await ai.models.generateContent({
+      const payload = {
         model: 'gemini-3.5-flash-lite',
         contents: { parts: [imagePart, { text: prompt }] },
         config: {
           responseMimeType: 'application/json',
         },
-      });
+      };
+
+      async function generateContentWithRetry(aiClient: GoogleGenAI, payloadParams: any, retries = 3, delay = 1500): Promise<any> {
+        try {
+          return await aiClient.models.generateContent(payloadParams);
+        } catch (err: any) {
+          const is503 =
+            err?.status === 503 ||
+            err?.code === 503 ||
+            (err?.message && (err.message.includes('503') || err.message.includes('high demand') || err.message.includes('UNAVAILABLE')));
+          if (retries > 0 && is503) {
+            console.warn(`Gemini API 503 High Demand encountered. Retrying in ${delay}ms... (${retries} retries left)`);
+            await new Promise((resolve) => setTimeout(resolve, delay));
+            return generateContentWithRetry(aiClient, payloadParams, retries - 1, delay * 2);
+          }
+          throw err;
+        }
+      }
+
+      const response = await generateContentWithRetry(ai, payload);
 
       const textResult = response.text || '{}';
       const cleaned = textResult.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/, '');
       const parsedData = JSON.parse(cleaned);
 
       return res.json(parsedData);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Receipt parse error:', err);
-      return res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memproses resit dengan AI.' });
+      const is503 =
+        err?.status === 503 ||
+        err?.code === 503 ||
+        (err?.message && (err.message.includes('503') || err.message.includes('high demand') || err.message.includes('UNAVAILABLE')));
+      const errorMessage = is503
+        ? 'Model AI sedang mengalami trafik tinggi (Ralat 503). Sila cuba sebentar lagi atau gunakan borang key-in manual.'
+        : (err instanceof Error ? err.message : 'Gagal memproses resit dengan AI.');
+      return res.status(503).json({ error: errorMessage });
     }
   });
 
