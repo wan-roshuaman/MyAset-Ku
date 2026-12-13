@@ -155,12 +155,14 @@ export function ReceiptCenterPage() {
     if (!videoRef.current) return;
     const video = videoRef.current;
     const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 1280;
-    canvas.height = video.videoHeight || 720;
+    const maxWidth = 1280;
+    const scale = video.videoWidth > maxWidth ? maxWidth / video.videoWidth : 1;
+    canvas.width = Math.round((video.videoWidth || 1280) * scale);
+    canvas.height = Math.round((video.videoHeight || 720) * scale);
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
     setCapturedImages((prev) => [...prev, dataUrl]);
     stopCamera();
   };
@@ -176,13 +178,40 @@ export function ReceiptCenterPage() {
       setFeedback({ type: 'error', message: 'Saiz fail melebihi 15MB.' });
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
-      const base64 = result.includes(',') ? result.split(',')[1] : result;
-      setUploadedFile({ name: file.name, type: file.type || 'image/jpeg', base64 });
-    };
-    reader.readAsDataURL(file);
+    if (file.type.startsWith('image/')) {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const maxW = 1280;
+          const scale = img.width > maxW ? maxW / img.width : 1;
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+            const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+            setUploadedFile({ name: file.name, type: 'image/jpeg', base64 });
+          } else {
+            const res = event.target?.result as string;
+            const base64 = res.includes(',') ? res.split(',')[1] : res;
+            setUploadedFile({ name: file.name, type: file.type || 'image/jpeg', base64 });
+          }
+        };
+        img.src = event.target?.result as string;
+      };
+      reader.readAsDataURL(file);
+    } else {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = reader.result as string;
+        const base64 = result.includes(',') ? result.split(',')[1] : result;
+        setUploadedFile({ name: file.name, type: file.type || 'application/pdf', base64 });
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   const processReceiptWithAI = async (base64Data: string, mimeType: string) => {
@@ -223,10 +252,11 @@ export function ReceiptCenterPage() {
       setProcessingStatus('review_required');
       if (cameraActive) stopCamera();
     } catch (err) {
-      setProcessingStatus('failed');
+      setProcessingStatus('review_required');
+      handleStartManualKeyIn();
       setFeedback({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Pemprosesan AI gagal.',
+        type: 'warning',
+        message: 'Pengecaman AI dalam talian tidak dapat diakses pada peranti anda. Borang telah dibuka dalam mod manual dengan imej dilampirkan supaya anda boleh terus mengisi dan menyimpan resit.',
       });
     }
   };
