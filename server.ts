@@ -94,6 +94,11 @@ Pastikan output adalah JSON murni tanpa markdown backticks tambahan jika boleh, 
     }
   });
 
+  // Fallback for any other /api/* requests so they never return HTML
+  app.all('/api/*', (req, res) => {
+    res.status(404).json({ error: `API endpoint ${req.method} ${req.originalUrl} not found` });
+  });
+
   const vite = await createViteServer({
     server: { middlewareMode: true },
     appType: 'spa',
