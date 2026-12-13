@@ -223,10 +223,10 @@ export function ReceiptCenterPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ imageBase64: base64Data, mimeType }),
       });
-      if (!response.ok) {
-        throw new Error('Gagal menghubungi pelayan AI OCR.');
-      }
       const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || 'Gagal menghubungi pelayan AI OCR.');
+      }
       const parsedDateObj = parseAndVerifyDate(data.purchaseDate);
       setPurchaseDate(parsedDateObj.isoDate);
       if (parsedDateObj.notice) {
@@ -255,8 +255,8 @@ export function ReceiptCenterPage() {
       setProcessingStatus('review_required');
       handleStartManualKeyIn();
       setFeedback({
-        type: 'warning',
-        message: 'Pengecaman AI dalam talian tidak dapat diakses pada peranti anda. Borang telah dibuka dalam mod manual dengan imej dilampirkan supaya anda boleh terus mengisi dan menyimpan resit.',
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Gagal memproses resit dengan AI.',
       });
     }
   };
