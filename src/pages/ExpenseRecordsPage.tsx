@@ -110,11 +110,11 @@ export function ExpenseRecordsPage() {
     if (!family || !profile) return;
     setLoading(true);
     const unsubPurchases = subscribePurchases(family.id, profile.uid, (items) => {
-      setPurchases(items);
+      setPurchases(items || []);
       setLoading(false);
     });
     const unsubCats = subscribeCategories(family.id, profile.uid, (cats) => {
-      setCategories(cats);
+      setCategories(cats || []);
     });
     return () => {
       unsubPurchases();
@@ -124,16 +124,16 @@ export function ExpenseRecordsPage() {
 
   const categoryMap = useMemo(() => {
     const map = new Map<string, string>();
-    categories.forEach((c) => {
-      map.set(c.id, c.name);
-      map.set(c.name, c.name);
-      map.set(c.code, c.name);
+    (categories || []).forEach((c) => {
+      if (c && c.id) map.set(c.id, c.name || 'Kategori');
+      if (c && c.name) map.set(c.name, c.name);
+      if (c && c.code) map.set(c.code, c.name);
     });
     return map;
   }, [categories]);
 
   const resolveCategoryName = (p: Purchase) => {
-    if (!p.categoryId) return 'Lain-lain';
+    if (!p || !p.categoryId) return 'Lain-lain';
     if (categoryMap.has(p.categoryId)) return categoryMap.get(p.categoryId)!;
     return p.categoryId;
   };
@@ -174,12 +174,13 @@ export function ExpenseRecordsPage() {
   };
 
   const filteredPurchases = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
-    return purchases.filter((p) => {
+    const q = (searchTerm || '').trim().toLowerCase();
+    return (purchases || []).filter((p) => {
+      if (!p) return false;
       if (!matchesPeriod(p.purchaseDate)) return false;
       if (categoryFilter !== 'SEMUA') {
         const catName = resolveCategoryName(p);
-        const catObj = categories.find((c) => c.id === categoryFilter || c.name === categoryFilter);
+        const catObj = (categories || []).find((c) => c && (c.id === categoryFilter || c.name === categoryFilter));
         if (catObj && catName !== catObj.name) return false;
       }
       if (sourceFilter !== 'SEMUA') {
@@ -190,8 +191,8 @@ export function ExpenseRecordsPage() {
       if (!q) return true;
       const catName = resolveCategoryName(p);
       return (
-        p.itemName.toLowerCase().includes(q) ||
-        p.purchaseCode.toLowerCase().includes(q) ||
+        (p.itemName || '').toLowerCase().includes(q) ||
+        (p.purchaseCode || '').toLowerCase().includes(q) ||
         (p.supplier || '').toLowerCase().includes(q) ||
         (p.receiptNumber || '').toLowerCase().includes(q) ||
         catName.toLowerCase().includes(q)
@@ -210,28 +211,31 @@ export function ExpenseRecordsPage() {
 
     const prevYearKey = String(now.getFullYear() - 1);
 
-    const todayTotal = purchases
-      .filter((p) => (p.purchaseDate || '') === todayIso)
+    const safePurchases = purchases || [];
+
+    const todayTotal = safePurchases
+      .filter((p) => p && (p.purchaseDate || '') === todayIso)
       .reduce((s, p) => s + (p.totalPrice || 0), 0);
 
-    const monthPurchases = purchases.filter((p) => (p.purchaseDate || '').startsWith(curMonthKey));
+    const monthPurchases = safePurchases.filter((p) => p && (p.purchaseDate || '').startsWith(curMonthKey));
     const monthTotal = monthPurchases.reduce((s, p) => s + (p.totalPrice || 0), 0);
 
-    const prevMonthPurchases = purchases.filter((p) => (p.purchaseDate || '').startsWith(prevMonthKey));
+    const prevMonthPurchases = safePurchases.filter((p) => p && (p.purchaseDate || '').startsWith(prevMonthKey));
     const prevMonthTotal = prevMonthPurchases.reduce((s, p) => s + (p.totalPrice || 0), 0);
     const monthChangePct = prevMonthTotal === 0 ? 0 : ((monthTotal - prevMonthTotal) / prevMonthTotal) * 100;
 
-    const yearPurchases = purchases.filter((p) => (p.purchaseDate || '').startsWith(curYearKey));
+    const yearPurchases = safePurchases.filter((p) => p && (p.purchaseDate || '').startsWith(curYearKey));
     const yearTotal = yearPurchases.reduce((s, p) => s + (p.totalPrice || 0), 0);
 
-    const prevYearPurchases = purchases.filter((p) => (p.purchaseDate || '').startsWith(prevYearKey));
+    const prevYearPurchases = safePurchases.filter((p) => p && (p.purchaseDate || '').startsWith(prevYearKey));
     const prevYearTotal = prevYearPurchases.reduce((s, p) => s + (p.totalPrice || 0), 0);
     const yearChangePct = prevYearTotal === 0 ? 0 : ((yearTotal - prevYearTotal) / prevYearTotal) * 100;
 
-    const allTimeTotal = purchases.reduce((s, p) => s + (p.totalPrice || 0), 0);
+    const allTimeTotal = safePurchases.reduce((s, p) => s + (p.totalPrice || 0), 0);
 
     const catSumMap = new Map<string, number>();
-    purchases.forEach((p) => {
+    safePurchases.forEach((p) => {
+      if (!p) return;
       const cName = resolveCategoryName(p);
       catSumMap.set(cName, (catSumMap.get(cName) || 0) + (p.totalPrice || 0));
     });
@@ -245,18 +249,18 @@ export function ExpenseRecordsPage() {
       }
     });
 
-    const avgTransaction = purchases.length > 0 ? allTimeTotal / purchases.length : 0;
+    const avgTransaction = safePurchases.length > 0 ? allTimeTotal / safePurchases.length : 0;
     const monthlyAvg = yearTotal / Math.max(1, new Date().getMonth() + 1);
 
     return {
       todayTotal,
-      todayCount: purchases.filter((p) => (p.purchaseDate || '') === todayIso).length,
+      todayCount: safePurchases.filter((p) => p && (p.purchaseDate || '') === todayIso).length,
       monthTotal,
       monthChangePct,
       yearTotal,
       yearChangePct,
       allTimeTotal,
-      allTimeCount: purchases.length,
+      allTimeCount: safePurchases.length,
       highestCatName,
       highestCatAmount,
       avgTransaction,
@@ -268,11 +272,14 @@ export function ExpenseRecordsPage() {
     const totalAll = filteredPurchases.reduce((s, p) => s + (p.totalPrice || 0), 0) || 1;
     const map = new Map<string, { total: number; count: number; items: Purchase[] }>();
 
-    categories.forEach((cat) => {
-      map.set(cat.name, { total: 0, count: 0, items: [] });
+    (categories || []).forEach((cat) => {
+      if (cat && cat.name) {
+        map.set(cat.name, { total: 0, count: 0, items: [] });
+      }
     });
 
     filteredPurchases.forEach((p) => {
+      if (!p) return;
       const cName = resolveCategoryName(p);
       if (!map.has(cName)) {
         map.set(cName, { total: 0, count: 0, items: [] });
@@ -283,7 +290,7 @@ export function ExpenseRecordsPage() {
       entry.items.push(p);
     });
 
-    return categories.map((cat, idx) => {
+    return (categories || []).map((cat, idx) => {
       const data = map.get(cat.name) || { total: 0, count: 0, items: [] };
       const pct = (data.total / totalAll) * 100;
       return {
@@ -311,6 +318,7 @@ export function ExpenseRecordsPage() {
   const trendChartData = useMemo(() => {
     const dateMap = new Map<string, number>();
     filteredPurchases.forEach((p) => {
+      if (!p) return;
       const d = p.purchaseDate || 'Lain-lain';
       dateMap.set(d, (dateMap.get(d) || 0) + (p.totalPrice || 0));
     });
@@ -332,9 +340,10 @@ export function ExpenseRecordsPage() {
   const sortedPurchases = useMemo(() => {
     const dir = tableSort.dir === 'asc' ? 1 : -1;
     return [...filteredPurchases].sort((a, b) => {
+      if (!a || !b) return 0;
       switch (tableSort.key) {
         case 'itemName':
-          return a.itemName.localeCompare(b.itemName, 'ms') * dir;
+          return (a.itemName || '').localeCompare(b.itemName || '', 'ms') * dir;
         case 'supplier':
           return (a.supplier || '').localeCompare(b.supplier || '', 'ms') * dir;
         case 'quantity':
@@ -345,7 +354,7 @@ export function ExpenseRecordsPage() {
         default: {
           const cmp = (a.purchaseDate || '').localeCompare(b.purchaseDate || '');
           if (cmp !== 0) return cmp * dir;
-          return a.purchaseCode.localeCompare(b.purchaseCode, 'ms') * dir;
+          return (a.purchaseCode || '').localeCompare(b.purchaseCode || '', 'ms') * dir;
         }
       }
     });
@@ -361,6 +370,7 @@ export function ExpenseRecordsPage() {
   const comparisonStats = useMemo(() => {
     const now = new Date();
     const curYear = now.getFullYear();
+    const safePurchases = purchases || [];
 
     const getWeekRange = (date: Date) => {
       const d = new Date(date);
@@ -380,16 +390,18 @@ export function ExpenseRecordsPage() {
     const prevSun = new Date(curSun);
     prevSun.setDate(prevSun.getDate() - 7);
 
-    const curWeekTotal = purchases
+    const curWeekTotal = safePurchases
       .filter((p) => {
-        const d = new Date(p.purchaseDate || '');
+        if (!p || !p.purchaseDate) return false;
+        const d = new Date(p.purchaseDate);
         return d >= curMon && d <= curSun;
       })
       .reduce((s, p) => s + (p.totalPrice || 0), 0);
 
-    const prevWeekTotal = purchases
+    const prevWeekTotal = safePurchases
       .filter((p) => {
-        const d = new Date(p.purchaseDate || '');
+        if (!p || !p.purchaseDate) return false;
+        const d = new Date(p.purchaseDate);
         return d >= prevMon && d <= prevSun;
       })
       .reduce((s, p) => s + (p.totalPrice || 0), 0);
@@ -401,12 +413,12 @@ export function ExpenseRecordsPage() {
     const prevMonthDate = new Date(curYear, now.getMonth() - 1, 1);
     const prevMonthKey = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
 
-    const curMonthTotal = purchases
-      .filter((p) => (p.purchaseDate || '').startsWith(curMonthKey))
+    const curMonthTotal = safePurchases
+      .filter((p) => p && (p.purchaseDate || '').startsWith(curMonthKey))
       .reduce((s, p) => s + (p.totalPrice || 0), 0);
 
-    const prevMonthTotal = purchases
-      .filter((p) => (p.purchaseDate || '').startsWith(prevMonthKey))
+    const prevMonthTotal = safePurchases
+      .filter((p) => p && (p.purchaseDate || '').startsWith(prevMonthKey))
       .reduce((s, p) => s + (p.totalPrice || 0), 0);
 
     const monthDiff = curMonthTotal - prevMonthTotal;
@@ -415,12 +427,12 @@ export function ExpenseRecordsPage() {
     const curYearKey = String(curYear);
     const prevYearKey = String(curYear - 1);
 
-    const curYearTotal = purchases
-      .filter((p) => (p.purchaseDate || '').startsWith(curYearKey))
+    const curYearTotal = safePurchases
+      .filter((p) => p && (p.purchaseDate || '').startsWith(curYearKey))
       .reduce((s, p) => s + (p.totalPrice || 0), 0);
 
-    const prevYearTotal = purchases
-      .filter((p) => (p.purchaseDate || '').startsWith(prevYearKey))
+    const prevYearTotal = safePurchases
+      .filter((p) => p && (p.purchaseDate || '').startsWith(prevYearKey))
       .reduce((s, p) => s + (p.totalPrice || 0), 0);
 
     const yearDiff = curYearTotal - prevYearTotal;
@@ -559,12 +571,12 @@ export function ExpenseRecordsPage() {
               onChange={(e) => setCategoryFilter(e.target.value)}
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 min-h-[44px]"
             >
-              <option value="SEMUA">Semua Kategori ({categories.length})</option>
-              {categories.map((cat) => (
+              <option value="SEMUA">Semua Kategori ({(categories || []).length})</option>
+              {(categories || []).map((cat) => cat && cat.id ? (
                 <option key={cat.id} value={cat.id}>
                   {cat.name}
                 </option>
-              ))}
+              ) : null)}
             </select>
           </div>
 
@@ -742,7 +754,7 @@ export function ExpenseRecordsPage() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {categoryCatalog.map((cat) => (
+          {categoryCatalog.map((cat) => cat && cat.id ? (
             <div
               key={cat.id}
               onClick={() => setSelectedCategoryModal(cat)}
@@ -763,7 +775,7 @@ export function ExpenseRecordsPage() {
                   className="w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0 font-bold text-xs"
                   style={{ backgroundColor: cat.color }}
                 >
-                  {cat.name.slice(0, 2).toUpperCase()}
+                  {(cat.name || 'KT').slice(0, 2).toUpperCase()}
                 </div>
               </div>
 
@@ -794,7 +806,7 @@ export function ExpenseRecordsPage() {
                 />
               </div>
             </div>
-          ))}
+          ) : null)}
         </div>
       </div>
 
@@ -1077,54 +1089,50 @@ export function ExpenseRecordsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {paginatedPurchases.map((p) => {
-                  const catName = resolveCategoryName(p);
-                  const isResit = (p.notes || '').toLowerCase().includes('resit pintar');
-                  return (
-                    <tr key={p.id} className="hover:bg-slate-50/70">
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <div className="font-mono font-medium text-slate-900 tabular-nums">
-                          {formatDateMY(p.purchaseDate)}
-                        </div>
-                        <div className="font-mono text-[11px] text-slate-500 mt-0.5">{p.purchaseCode}</div>
-                      </td>
-                      <td className="py-3 px-4 font-semibold text-slate-900">{p.itemName}</td>
-                      <td className="py-3 px-4">
-                        <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-medium bg-emerald-50 text-emerald-800">
-                          {catName}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-slate-700">{p.supplier || '-'}</td>
-                      <td className="py-3 px-4 text-right font-mono text-slate-600 tabular-nums">
-                        {p.quantity} × {formatRM(p.unitPrice)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 tabular-nums">
-                        {formatRM(p.totalPrice)}
-                      </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold ${isResit ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-700'}`}>
-                          {isResit ? 'Resit Pintar' : 'Manual'}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        {p.receiptUrl ? (
-                          <a
-                            href={p.receiptUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-medium"
-                          >
-                            <FileText className="w-3.5 h-3.5" />
-                            <span>Resit</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        ) : (
-                          <span className="text-slate-400">Tiada resit</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
+                {paginatedPurchases.map((p) => p ? (
+                  <tr key={p.id} className="hover:bg-slate-50/70">
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <div className="font-mono font-medium text-slate-900 tabular-nums">
+                        {formatDateMY(p.purchaseDate)}
+                      </div>
+                      <div className="font-mono text-[11px] text-slate-500 mt-0.5">{p.purchaseCode}</div>
+                    </td>
+                    <td className="py-3 px-4 font-semibold text-slate-900">{p.itemName}</td>
+                    <td className="py-3 px-4">
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-medium bg-emerald-50 text-emerald-800">
+                        {resolveCategoryName(p)}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-slate-700">{p.supplier || '-'}</td>
+                    <td className="py-3 px-4 text-right font-mono text-slate-600 tabular-nums">
+                      {p.quantity} × {formatRM(p.unitPrice)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 tabular-nums">
+                      {formatRM(p.totalPrice)}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold ${(p.notes || '').toLowerCase().includes('resit pintar') ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-700'}`}>
+                        {(p.notes || '').toLowerCase().includes('resit pintar') ? 'Resit Pintar' : 'Manual'}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      {p.receiptUrl ? (
+                        <a
+                          href={p.receiptUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-medium"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>Resit</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <span className="text-slate-400">Tiada resit</span>
+                      )}
+                    </td>
+                  </tr>
+                ) : null)}
               </tbody>
             </table>
           </div>
@@ -1204,7 +1212,7 @@ export function ExpenseRecordsPage() {
               </div>
             ) : (
               <div className="divide-y divide-slate-100 max-h-96 overflow-y-auto">
-                {selectedCategoryModal.items.map((item) => (
+                {selectedCategoryModal.items.map((item) => item ? (
                   <div key={item.id} className="py-3 flex items-center justify-between gap-3">
                     <div>
                       <div className="text-xs font-semibold text-slate-900">{item.itemName}</div>
@@ -1216,7 +1224,7 @@ export function ExpenseRecordsPage() {
                       {formatRM(item.totalPrice)}
                     </div>
                   </div>
-                ))}
+                ) : null)}
               </div>
             )}
 
