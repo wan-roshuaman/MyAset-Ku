@@ -1,37 +1,113 @@
 import express from 'express';
+import type { NextFunction, Request, Response } from 'express';
+import fs from 'fs';
+import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 
 dotenv.config();
 
-const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
-const ai = new GoogleGenAI({
-  apiKey,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
+function getAiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
     },
-  },
-});
+  });
+}
+
+async function generateReceiptAnalysisWithRetry(
+  aiClient: GoogleGenAI,
+  imagePart: { inlineData: { mimeType: string; data: string } },
+  prompt: string
+) {
+  const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+  let lastError: unknown;
+
+  for (const model of modelsToTry) {
+    let delay = 1200;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await aiClient.models.generateContent({
+          model,
+          contents: { parts: [imagePart, { text: prompt }] },
+          config: {
+            responseMimeType: 'application/json',
+          },
+        });
+      } catch (err: unknown) {
+        lastError = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        const status = (err as { status?: number; code?: number })?.status ?? (err as { code?: number })?.code;
+        const isTransient =
+          status === 503 ||
+          status === 429 ||
+          msg.includes('503') ||
+          msg.includes('high demand') ||
+          msg.includes('UNAVAILABLE');
+
+        if (isTransient && attempt < 2) {
+          console.warn(`Gemini ${model} transient error (${status ?? 'unknown'}). Retrying in ${delay}ms...`);
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          delay *= 2;
+          continue;
+        }
+        // Try next fallback model on 503/404/transient
+        break;
+      }
+    }
+  }
+
+  throw lastError;
+}
 
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '50mb' }));
 
-  // API Endpoint for AI Receipt OCR & Parsing (must be before vite.middlewares)
+  // Ensure JSON body parser errors for /api/* return JSON instead of HTML
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (err && req.path.startsWith('/api/')) {
+      const status = (err as { status?: number; statusCode?: number })?.status ?? (err as { statusCode?: number })?.statusCode ?? 400;
+      const msg = err instanceof Error ? err.message : 'Permintaan JSON tidak sah.';
+      return res.status(status).json({
+        error: status === 413
+          ? 'Saiz gambar atau fail resit terlalu besar untuk diproses. Sila kecilkan saiz fail atau guna kamera terus.'
+          : `Ralat permintaan pelayan: ${msg}`,
+      });
+    }
+    return next(err);
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  // API Endpoint for AI Receipt OCR & Parsing (must be before vite.middlewares / static)
   app.post('/api/receipts/parse', async (req, res) => {
     try {
-      const { imageBase64, mimeType } = req.body;
-      if (!imageBase64) {
-        return res.status(400).json({ error: 'Image data is required' });
+      const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
+      if (!apiKey) {
+        return res.status(500).json({
+          error: 'Kunci API Gemini pelayan belum ditetapkan. Sila semak Settings > Secrets.',
+        });
       }
 
+      const { imageBase64, mimeType } = req.body || {};
+      if (!imageBase64 || typeof imageBase64 !== 'string') {
+        return res.status(400).json({ error: 'Data imej atau fail resit diperlukan.' });
+      }
+
+      const todayIso = new Date().toISOString().slice(0, 10);
       const prompt = `Anda adalah AI OCR dan Pengekstrak Resit Profesional untuk pasaran Malaysia (Bahasa Melayu / Bahasa Inggeris).
-Analisis imej resit ini dan ekstrak maklumat berikut dalam format JSON yang sah:
+Analisis imej atau dokumen resit ini dan ekstrak maklumat berikut dalam format JSON yang sah:
 - storeName (string): Nama kedai atau pembekal
 - receiptNumber (string atau null): Nombor resit jika ada
-- purchaseDate (string, format YYYY-MM-DD): Tarikh pembelian. Jika tiada, guna tarikh hari ini.
+- purchaseDate (string, format YYYY-MM-DD): Tarikh pembelian. Jika tiada tarikh pada resit, guna tarikh hari ini (${todayIso}).
 - subtotal (number): Subjumlah sebelum cukai/diskaun
 - tax (number): Cukai (SST/Service Tax/Government Tax) jika ada, jika tiada 0
 - discount (number): Diskaun jika ada, jika tiada 0
@@ -46,7 +122,7 @@ Analisis imej resit ini dan ekstrak maklumat berikut dalam format JSON yang sah:
   - subcategory (string): Subkategori yang sesuai
   - confidence (number antara 0 hingga 1): Tahap keyakinan AI
 
-Pastikan output adalah JSON murni tanpa markdown backticks tambahan jika boleh, dengan struktur:
+Pastikan output adalah JSON murni tanpa markdown backticks tambahan dengan struktur:
 {
   "storeName": "...",
   "receiptNumber": "...",
@@ -75,48 +151,45 @@ Pastikan output adalah JSON murni tanpa markdown backticks tambahan jika boleh, 
         },
       };
 
-      const payload = {
-        model: 'gemini-3.5-flash-lite',
-        contents: { parts: [imagePart, { text: prompt }] },
-        config: {
-          responseMimeType: 'application/json',
-        },
-      };
+      const ai = getAiClient();
+      const response = await generateReceiptAnalysisWithRetry(ai, imagePart, prompt);
 
-      async function generateContentWithRetry(aiClient: GoogleGenAI, payloadParams: any, retries = 3, delay = 1500): Promise<any> {
-        try {
-          return await aiClient.models.generateContent(payloadParams);
-        } catch (err: any) {
-          const is503 =
-            err?.status === 503 ||
-            err?.code === 503 ||
-            (err?.message && (err.message.includes('503') || err.message.includes('high demand') || err.message.includes('UNAVAILABLE')));
-          if (retries > 0 && is503) {
-            console.warn(`Gemini API 503 High Demand encountered. Retrying in ${delay}ms... (${retries} retries left)`);
-            await new Promise((resolve) => setTimeout(resolve, delay));
-            return generateContentWithRetry(aiClient, payloadParams, retries - 1, delay * 2);
-          }
-          throw err;
-        }
-      }
-
-      const response = await generateContentWithRetry(ai, payload);
-
-      const textResult = response.text || '{}';
-      const cleaned = textResult.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/, '');
-      const parsedData = JSON.parse(cleaned);
+      const textResult = response?.text || '{}';
+      const cleaned = textResult.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/, '').trim();
+      const parsedData = JSON.parse(cleaned || '{}');
 
       return res.json(parsedData);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Receipt parse error:', err);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const status = (err as { status?: number; code?: number })?.status ?? (err as { code?: number })?.code;
       const is503 =
-        err?.status === 503 ||
-        err?.code === 503 ||
-        (err?.message && (err.message.includes('503') || err.message.includes('high demand') || err.message.includes('UNAVAILABLE')));
-      const errorMessage = is503
-        ? 'Model AI sedang mengalami trafik tinggi (Ralat 503). Sila cuba sebentar lagi atau gunakan borang key-in manual.'
-        : (err instanceof Error ? err.message : 'Gagal memproses resit dengan AI.');
-      return res.status(503).json({ error: errorMessage });
+        status === 503 ||
+        errMsg.includes('503') ||
+        errMsg.includes('high demand') ||
+        errMsg.includes('UNAVAILABLE');
+      const isAuthErr = status === 400 || status === 403 || errMsg.includes('API_KEY_INVALID') || errMsg.includes('PERMISSION_DENIED');
+      const isQuotaErr = status === 429 || errMsg.includes('RESOURCE_EXHAUSTED');
+
+      if (is503) {
+        return res.status(503).json({
+          error: 'Model AI sedang mengalami trafik tinggi (Ralat 503). Sila cuba sebentar lagi atau gunakan borang manual yang telah dibuka.',
+        });
+      }
+      if (isAuthErr) {
+        return res.status(403).json({
+          error: 'Kunci API Gemini pelayan tidak sah atau tiada kebenaran. Sila semak Settings > Secrets.',
+        });
+      }
+      if (isQuotaErr) {
+        return res.status(429).json({
+          error: 'Had kuota AI telah dicapai sementara waktu. Sila cuba sebentar lagi atau isi borang manual.',
+        });
+      }
+
+      return res.status(500).json({
+        error: errMsg || 'Gagal memproses resit dengan AI.',
+      });
     }
   });
 
@@ -125,16 +198,26 @@ Pastikan output adalah JSON murni tanpa markdown backticks tambahan jika boleh, 
     res.status(404).json({ error: `API endpoint ${req.method} ${req.originalUrl} not found` });
   });
 
-  const vite = await createViteServer({
-    server: { middlewareMode: true },
-    appType: 'spa',
-  });
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const distIndex = path.join(distDir, 'index.html');
+  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distIndex);
 
-  app.use(vite.middlewares);
+  if (isProd) {
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(distIndex);
+    });
+  } else {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
 
   const port = Number(process.env.PORT || 3000);
   app.listen(port, '0.0.0.0', () => {
-    console.log(`Server running on port ${port}`);
+    console.log(`Server running on port ${port} (${isProd ? 'production' : 'development'})`);
   });
 }
 

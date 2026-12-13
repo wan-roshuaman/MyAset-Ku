@@ -86,6 +86,15 @@ export function ReceiptCenterPage() {
   }, [family, profile]);
 
   const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'FAMILY_ADMIN';
+  const availableCategories = React.useMemo(() => {
+    const names = new Set<string>(OFFICIAL_CATEGORIES);
+    categories.forEach((c) => {
+      if (c?.name && !c.isArchived) {
+        names.add(c.name);
+      }
+    });
+    return Array.from(names);
+  }, [categories]);
 
   const parseAndVerifyDate = (rawDate: string): { isoDate: string; notice?: string } => {
     if (!rawDate) return { isoDate: toISODate(new Date()) };
@@ -154,15 +163,25 @@ export function ReceiptCenterPage() {
   const capturePhoto = () => {
     if (!videoRef.current) return;
     const video = videoRef.current;
+    if (!video.videoWidth || !video.videoHeight) {
+      setFeedback({
+        type: 'error',
+        message: 'Kamera masih dimuatkan. Sila tunggu sebentar dan cuba tangkap gambar sekali lagi.',
+      });
+      return;
+    }
     const canvas = document.createElement('canvas');
-    const maxWidth = 1280;
+    const maxWidth = 1200;
     const scale = video.videoWidth > maxWidth ? maxWidth / video.videoWidth : 1;
-    canvas.width = Math.round((video.videoWidth || 1280) * scale);
-    canvas.height = Math.round((video.videoHeight || 720) * scale);
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+    let dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    if (dataUrl.length > 950_000) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.55);
+    }
     setCapturedImages((prev) => [...prev, dataUrl]);
     stopCamera();
   };
@@ -174,37 +193,60 @@ export function ReceiptCenterPage() {
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setFeedback(null);
     if (file.size > 15 * 1024 * 1024) {
-      setFeedback({ type: 'error', message: 'Saiz fail melebihi 15MB.' });
+      setFeedback({ type: 'error', message: 'Saiz fail melebihi had 15MB.' });
       return;
     }
-    if (file.type.startsWith('image/')) {
+    const isImage = file.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp)$/i.test(file.name);
+    if (isImage) {
       const reader = new FileReader();
+      reader.onerror = () => {
+        setFeedback({ type: 'error', message: 'Gagal membaca fail imej daripada peranti anda.' });
+      };
       reader.onload = (event) => {
+        const rawDataUrl = event.target?.result as string;
         const img = new Image();
+        img.onerror = () => {
+          setFeedback({
+            type: 'error',
+            message: 'Format imej tidak disokong oleh pelayar ini. Sila cuba format JPG, PNG atau PDF.',
+          });
+        };
         img.onload = () => {
           const canvas = document.createElement('canvas');
-          const maxW = 1280;
+          const maxW = 1200;
           const scale = img.width > maxW ? maxW / img.width : 1;
           canvas.width = Math.round(img.width * scale);
           canvas.height = Math.round(img.height * scale);
           const ctx = canvas.getContext('2d');
           if (ctx) {
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+            let dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+            if (dataUrl.length > 950_000) {
+              dataUrl = canvas.toDataURL('image/jpeg', 0.55);
+            }
             const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
             setUploadedFile({ name: file.name, type: 'image/jpeg', base64 });
           } else {
-            const res = event.target?.result as string;
-            const base64 = res.includes(',') ? res.split(',')[1] : res;
+            const base64 = rawDataUrl.includes(',') ? rawDataUrl.split(',')[1] : rawDataUrl;
             setUploadedFile({ name: file.name, type: file.type || 'image/jpeg', base64 });
           }
         };
-        img.src = event.target?.result as string;
+        img.src = rawDataUrl;
       };
       reader.readAsDataURL(file);
     } else {
+      if (file.size > 8 * 1024 * 1024) {
+        setFeedback({
+          type: 'warning',
+          message: 'Fail PDF agak besar (>8MB). Jika penghantaran AI gagal, sila mampatkan PDF atau muat naik gambar resit.',
+        });
+      }
       const reader = new FileReader();
+      reader.onerror = () => {
+        setFeedback({ type: 'error', message: 'Gagal membaca fail PDF daripada peranti anda.' });
+      };
       reader.onload = () => {
         const result = reader.result as string;
         const base64 = result.includes(',') ? result.split(',')[1] : result;
@@ -218,15 +260,46 @@ export function ReceiptCenterPage() {
     setProcessingStatus('processing');
     setFeedback(null);
     try {
-      const response = await fetch('/api/receipts/parse', {
+      const apiUrl = `${import.meta.env.BASE_URL || '/'}api/receipts/parse`.replace(/\/{2,}/g, '/');
+      const response = await fetch(apiUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
         body: JSON.stringify({ imageBase64: base64Data, mimeType }),
       });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Gagal menghubungi pelayan AI OCR.');
+
+      const rawText = await response.text();
+      const trimmedText = rawText.trim();
+      const isHtml = trimmedText.startsWith('<') || (response.headers.get('content-type') || '').includes('text/html');
+
+      if (isHtml) {
+        const titleMatch = trimmedText.match(/<title[^>]*>([^<]+)<\/title>/i);
+        const pageTitle = titleMatch ? titleMatch[1].trim() : '';
+        if (response.status === 413) {
+          throw new Error('Saiz gambar/fail resit terlalu besar untuk pelayan. Borang manual dibuka dengan imej dilampirkan.');
+        }
+        if (response.status === 401 || response.status === 403 || /sign in|login|accounts\.google/i.test(pageTitle)) {
+          throw new Error('Sesi pengesahan pelayar tidak sah untuk AI OCR. Sila muat semula halaman atau isi borang manual yang telah dibuka.');
+        }
+        throw new Error(
+          `Pelayan AI OCR tidak dapat dicapai melalui pautan ini (HTTP ${response.status}${pageTitle ? ` · ${pageTitle}` : ''}). Borang manual telah dibuka dengan imej resit anda masih dilampirkan.`
+        );
       }
+
+      let data: any = null;
+      try {
+        data = trimmedText ? JSON.parse(trimmedText) : {};
+      } catch {
+        throw new Error(`Respons pelayan AI OCR tidak sah (HTTP ${response.status}). Borang manual dibuka dengan imej dilampirkan.`);
+      }
+
+      if (!response.ok) {
+        throw new Error(data?.error || `Gagal menghubungi pelayan AI OCR (HTTP ${response.status}).`);
+      }
+
       const parsedDateObj = parseAndVerifyDate(data.purchaseDate);
       setPurchaseDate(parsedDateObj.isoDate);
       if (parsedDateObj.notice) {
@@ -244,7 +317,7 @@ export function ReceiptCenterPage() {
           quantity: Number(i.quantity || 1),
           unitPrice: Number(i.unitPrice || 0),
           totalPrice: Number(i.totalPrice || (i.quantity || 1) * (i.unitPrice || 0)),
-          category: OFFICIAL_CATEGORIES.includes(i.category) ? i.category : 'Lain-lain',
+          category: availableCategories.includes(i.category) ? i.category : 'Lain-lain',
           subcategory: i.subcategory || 'Am',
           confidence: Number(i.confidence || 0.9),
         }))
@@ -252,11 +325,10 @@ export function ReceiptCenterPage() {
       setProcessingStatus('review_required');
       if (cameraActive) stopCamera();
     } catch (err) {
-      setProcessingStatus('review_required');
       handleStartManualKeyIn();
       setFeedback({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Gagal memproses resit dengan AI.',
+        message: err instanceof Error ? err.message : 'Gagal memproses resit dengan AI. Borang manual telah dibuka.',
       });
     }
   };
@@ -504,6 +576,8 @@ export function ReceiptCenterPage() {
           className={`p-3.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-3 ${
             feedback.type === 'success'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : feedback.type === 'warning'
+              ? 'bg-amber-50 border-amber-200 text-amber-800'
               : 'bg-red-50 border-red-200 text-red-700'
           }`}
         >
@@ -640,7 +714,7 @@ export function ReceiptCenterPage() {
                   <span className="text-[11px] text-slate-400 mt-1">atau seret fail ke sini</span>
                   <input
                     type="file"
-                    accept="image/jpeg,image/png,application/pdf"
+                    accept="image/*,application/pdf"
                     onChange={handleFileUpload}
                     className="hidden"
                   />
@@ -826,7 +900,7 @@ export function ReceiptCenterPage() {
                           onChange={(e) => handleItemChange(idx, 'category', e.target.value)}
                           className="w-full px-2 py-1 border border-slate-300 rounded text-xs bg-white"
                         >
-                          {OFFICIAL_CATEGORIES.map((cat) => (
+                          {availableCategories.map((cat) => (
                             <option key={cat} value={cat}>
                               {cat}
                             </option>
