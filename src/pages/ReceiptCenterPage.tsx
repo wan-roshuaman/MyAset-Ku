@@ -275,9 +275,14 @@ export function ReceiptCenterPage() {
       const trimmedText = rawText.trim();
       const isHtml = trimmedText.startsWith('<') || (response.headers.get('content-type') || '').includes('text/html');
 
-      if (isHtml) {
+      if (isHtml || response.status === 405) {
         const titleMatch = trimmedText.match(/<title[^>]*>([^<]+)<\/title>/i);
         const pageTitle = titleMatch ? titleMatch[1].trim() : '';
+        if (response.status === 405) {
+          throw new Error(
+            'Pautan pelayar yang dibuka ini adalah hos statik (HTTP 405), jadi pelayan AI OCR tidak aktif di pautan ini. Sila guna pautan Google AI Studio atau terbitkan aplikasi penuh (Publish ke Cloud Run). Borang manual telah dibuka dengan imej resit anda masih dilampirkan.'
+          );
+        }
         if (response.status === 413) {
           throw new Error('Saiz gambar/fail resit terlalu besar untuk pelayan. Borang manual dibuka dengan imej dilampirkan.');
         }
