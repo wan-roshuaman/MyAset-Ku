@@ -179,7 +179,7 @@ export function ReceiptCenterPage() {
     const reader = new FileReader();
     reader.onload = () => {
       const result = reader.result as string;
-      const base64 = result.split(',')[1] || result;
+      const base64 = result.includes(',') ? result.split(',')[1] : result;
       setUploadedFile({ name: file.name, type: file.type || 'image/jpeg', base64 });
     };
     reader.readAsDataURL(file);
@@ -582,7 +582,11 @@ export function ReceiptCenterPage() {
                   <div className="pt-2 flex justify-end">
                     <button
                       type="button"
-                      onClick={() => processReceiptWithAI(capturedImages[0].split(',')[1], 'image/jpeg')}
+                      onClick={() => {
+                        const raw = capturedImages[0] || '';
+                        const base64 = raw.includes(',') ? raw.split(',')[1] : raw;
+                        processReceiptWithAI(base64, 'image/jpeg');
+                      }}
                       className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
                     >
                       <span>Proses Resit dengan AI OCR</span>

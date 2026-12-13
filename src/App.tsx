@@ -49,6 +49,9 @@ const SettingsPage = lazy(() =>
 const ReceiptCenterPage = lazy(() =>
   import('./pages/ReceiptCenterPage').then((m) => ({ default: m.ReceiptCenterPage }))
 );
+const ExpenseRecordsPage = lazy(() =>
+  import('./pages/ExpenseRecordsPage').then((m) => ({ default: m.ExpenseRecordsPage }))
+);
 
 function PageLoadingFallback() {
   return (
@@ -89,6 +92,7 @@ export default function App() {
                 />
 
                 <Route path="resit-pintar" element={<ReceiptCenterPage />} />
+                <Route path="rekod-perbelanjaan" element={<ExpenseRecordsPage />} />
                 <Route path="aset" element={<AssetsPage />} />
                 <Route path="aset/:assetId" element={<AssetDetailPage />} />
                 <Route path="pembelian" element={<PurchasesPage />} />
