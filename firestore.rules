@@ -84,12 +84,13 @@ service cloud.firestore {
     // =========================================================================
     function isValidFamily(data) {
       return data.keys().hasAll(['name', 'code', 'ownerUid', 'memberUids', 'currency', 'status', 'createdAt', 'updatedAt', 'createdBy']) &&
-        data.keys().hasOnly(['name', 'code', 'address', 'ownerUid', 'memberUids', 'currency', 'status', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['name', 'code', 'address', 'ownerUid', 'memberUids', 'memberUserIds', 'currency', 'status', 'createdAt', 'updatedAt', 'createdBy']) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
         data.code is string && data.code.size() >= 3 && data.code.size() <= 32 && data.code.matches('^[A-Z0-9_\\-]+$') &&
         (!('address' in data) || (data.address is string && data.address.size() <= 250)) &&
         isValidId(data.ownerUid) &&
         isValidUidList(data.memberUids, 25) &&
+        (!('memberUserIds' in data) || (data.memberUserIds is list && data.memberUserIds.size() <= 25 && (data.memberUserIds.size() == 0 || data.memberUserIds[0] is string))) &&
         data.currency == 'MYR' &&
         data.status in ['AKTIF', 'TIDAK_AKTIF'] &&
         data.createdAt is timestamp &&
@@ -166,12 +167,13 @@ service cloud.firestore {
 
     function isValidPurchase(data) {
       return data.keys().hasAll(['familyId', 'memberUids', 'purchaseCode', 'itemName', 'purchaseDate', 'quantity', 'unitPrice', 'totalPrice', 'createdAt', 'updatedAt', 'createdBy']) &&
-        data.keys().hasOnly(['familyId', 'memberUids', 'purchaseCode', 'assetId', 'categoryId', 'itemName', 'purchaseDate', 'quantity', 'unitPrice', 'totalPrice', 'supplier', 'paymentMethod', 'warrantyMonths', 'receiptNumber', 'receiptUrl', 'notes', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['familyId', 'memberUids', 'purchaseCode', 'assetId', 'categoryId', 'subcategory', 'itemName', 'purchaseDate', 'quantity', 'unitPrice', 'totalPrice', 'supplier', 'paymentMethod', 'paidByUserId', 'warrantyMonths', 'receiptNumber', 'receiptUrl', 'notes', 'createdAt', 'updatedAt', 'createdBy']) &&
         isValidId(data.familyId) &&
         isValidUidList(data.memberUids, 25) &&
         data.purchaseCode is string && data.purchaseCode.size() >= 3 && data.purchaseCode.size() <= 32 &&
         (!('assetId' in data) || (data.assetId is string && data.assetId.size() <= 128)) &&
         (!('categoryId' in data) || (data.categoryId is string && data.categoryId.size() <= 128)) &&
+        (!('subcategory' in data) || (data.subcategory is string && data.subcategory.size() <= 60)) &&
         data.itemName is string && data.itemName.size() >= 2 && data.itemName.size() <= 120 &&
         isValidDateStr(data.purchaseDate) &&
         data.quantity is number && data.quantity > 0 &&
@@ -179,6 +181,7 @@ service cloud.firestore {
         data.totalPrice is number && data.totalPrice >= 0 &&
         (!('supplier' in data) || (data.supplier is string && data.supplier.size() <= 100)) &&
         (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 40)) &&
+        (!('paidByUserId' in data) || (data.paidByUserId is string && data.paidByUserId.size() <= 32)) &&
         (!('warrantyMonths' in data) || (data.warrantyMonths is number && data.warrantyMonths >= 0)) &&
         (!('receiptNumber' in data) || (data.receiptNumber is string && data.receiptNumber.size() <= 60)) &&
         (!('receiptUrl' in data) || (data.receiptUrl is string && data.receiptUrl.size() <= 500)) &&
@@ -340,8 +343,8 @@ service cloud.firestore {
         incoming().createdBy == existing().createdBy &&
         incoming().updatedAt == request.time &&
         (
-          (isFamilyAdmin(familyId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'status', 'memberUids', 'updatedAt'])) ||
-          (isBootstrappedAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'status', 'memberUids', 'updatedAt']))
+          (isFamilyAdmin(familyId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'status', 'memberUids', 'memberUserIds', 'updatedAt'])) ||
+          (isBootstrappedAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'status', 'memberUids', 'memberUserIds', 'updatedAt']))
         );
 
       allow delete: if false;
@@ -404,7 +407,7 @@ service cloud.firestore {
           (
             isFamilyAdmin(existing().familyId) &&
             (incoming().role != 'SUPER_ADMIN' || isSuperAdmin(existing().familyId)) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'familyAdminUids', 'email', 'phone', 'relation', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'displayName', 'role', 'status', 'familyAdminUids', 'email', 'phone', 'relation', 'updatedAt'])
           ) ||
           (
             request.auth.uid == uid &&
@@ -506,9 +509,9 @@ service cloud.firestore {
           isFamilyAdmin(existing().familyId) ||
           existing().createdBy == request.auth.uid
         ) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['assetId', 'categoryId', 'itemName', 'purchaseDate', 'quantity', 'unitPrice', 'totalPrice', 'supplier', 'paymentMethod', 'warrantyMonths', 'receiptNumber', 'receiptUrl', 'notes', 'memberUids', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['assetId', 'categoryId', 'subcategory', 'itemName', 'purchaseDate', 'quantity', 'unitPrice', 'totalPrice', 'supplier', 'paymentMethod', 'paidByUserId', 'warrantyMonths', 'receiptNumber', 'receiptUrl', 'notes', 'memberUids', 'updatedAt']);
 
-      allow delete: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
+      allow delete: if isValidId(purchaseId) && isVerifiedUser() && isFamilyAdmin(existing().familyId);
     }
 
     // =========================================================================
@@ -570,7 +573,7 @@ service cloud.firestore {
         ) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['maintenanceDate', 'maintenanceType', 'description', 'partsReplaced', 'serviceProvider', 'cost', 'odometer', 'nextServiceDate', 'nextServiceOdometer', 'receiptUrl', 'notes', 'memberUids', 'updatedAt']);
 
-      allow delete: if false;
+      allow delete: if isValidId(maintenanceId) && isVerifiedUser() && isFamilyAdmin(existing().familyId);
     }
 
     // =========================================================================

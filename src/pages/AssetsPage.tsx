@@ -46,6 +46,8 @@ type AssetSortKey =
   | 'purchasePrice'
   | 'status';
 
+type AssetFlashcardKey = 'ACTIVE' | 'TOTAL_VALUE' | 'REPAIR' | 'WARRANTY_EXPIRING';
+
 function statusColorClass(status: AssetStatus): string {
   switch (status) {
     case 'Aktif':
@@ -80,6 +82,7 @@ export function AssetsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingAsset, setEditingAsset] = useState<Asset | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<Asset | null>(null);
+  const [flashcardModal, setFlashcardModal] = useState<AssetFlashcardKey | null>(null);
   const [processingArchive, setProcessingArchive] = useState(false);
   const [importingExcel, setImportingExcel] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -107,24 +110,56 @@ export function AssetsPage() {
   );
 
   const summary = useMemo(() => {
-    const todayStr = toISODate(new Date());
-    const in30Days = new Date();
+    const todayDate = new Date();
+    todayDate.setHours(0, 0, 0, 0);
+    const todayStr = toISODate(todayDate);
+    const in30Days = new Date(todayDate);
     in30Days.setDate(in30Days.getDate() + 30);
     const limitStr = toISODate(in30Days);
 
-    const nonArchived = assets.filter((a) => a.status !== 'Diarkibkan');
-    const activeCount = assets.filter((a) => a.status === 'Aktif').length;
+    const nonArchived = assets
+      .filter((a) => a.status !== 'Diarkibkan')
+      .sort((a, b) => (b.purchasePrice || 0) - (a.purchasePrice || 0));
+    const activeAssets = assets
+      .filter((a) => a.status === 'Aktif')
+      .sort((a, b) => a.name.localeCompare(b.name, 'ms'));
     const totalValue = nonArchived.reduce((sum, a) => sum + (a.purchasePrice || 0), 0);
-    const repairCount = assets.filter((a) => a.status === 'Dalam pembaikan').length;
-    const warrantyExpiring = nonArchived.filter(
-      (a) =>
-        a.warrantyExpiryDate &&
-        a.warrantyExpiryDate >= todayStr &&
-        a.warrantyExpiryDate <= limitStr
-    ).length;
+    const repairAssets = assets
+      .filter((a) => a.status === 'Dalam pembaikan')
+      .sort((a, b) => a.name.localeCompare(b.name, 'ms'));
+    const warrantyExpiringAssets = nonArchived
+      .filter(
+        (a) =>
+          a.warrantyExpiryDate &&
+          a.warrantyExpiryDate >= todayStr &&
+          a.warrantyExpiryDate <= limitStr
+      )
+      .sort((a, b) => (a.warrantyExpiryDate || '').localeCompare(b.warrantyExpiryDate || ''));
 
-    return { activeCount, totalValue, repairCount, warrantyExpiring };
-  }, [assets]);
+    const catBreakdownMap = new Map<string, { name: string; count: number; total: number }>();
+    nonArchived.forEach((a) => {
+      const catName = categoryNameMap.get(a.categoryId) || a.categoryName || 'Lain-lain';
+      const cur = catBreakdownMap.get(catName) || { name: catName, count: 0, total: 0 };
+      cur.count += 1;
+      cur.total += a.purchasePrice || 0;
+      catBreakdownMap.set(catName, cur);
+    });
+    const categoryValueBreakdown = Array.from(catBreakdownMap.values()).sort(
+      (a, b) => b.total - a.total
+    );
+
+    return {
+      activeCount: activeAssets.length,
+      activeAssets,
+      totalValue,
+      nonArchived,
+      categoryValueBreakdown,
+      repairCount: repairAssets.length,
+      repairAssets,
+      warrantyExpiring: warrantyExpiringAssets.length,
+      warrantyExpiringAssets,
+    };
+  }, [assets, categoryNameMap]);
 
   const filteredAssets = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -255,7 +290,7 @@ export function AssetsPage() {
   };
 
   const handleExportAssets = () => {
-    if (!family) return;
+    if (!family || !isAdmin) return;
     const hasCustomFilter = Boolean(
       searchTerm.trim() || categoryFilter !== 'SEMUA' || statusFilter !== 'SEMUA_AKTIF'
     );
@@ -270,7 +305,7 @@ export function AssetsPage() {
   const handleImportAssetsFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !family || !profile) return;
+    if (!file || !family || !profile || !isAdmin) return;
 
     setImportingExcel(true);
     setFeedback(null);
@@ -303,32 +338,36 @@ export function AssetsPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={handleExportAssets}
-            disabled={loading}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
-          >
-            <Download className="w-4 h-4 text-emerald-700" />
-            <span>Muat Turun</span>
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.xls,.csv"
-            onChange={handleImportAssetsFile}
-            className="hidden"
-            aria-label="Muat naik fail Excel aset"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={importingExcel}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
-          >
-            <Upload className={`w-4 h-4 text-indigo-700 ${importingExcel ? 'animate-pulse' : ''}`} />
-            <span>{importingExcel ? 'Memuat naik...' : 'Muat Naik'}</span>
-          </button>
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportAssets}
+                disabled={loading}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+              >
+                <Download className="w-4 h-4 text-emerald-700" />
+                <span>Muat Turun</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleImportAssetsFile}
+                className="hidden"
+                aria-label="Muat naik fail Excel aset"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={importingExcel}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+              >
+                <Upload className={`w-4 h-4 text-indigo-700 ${importingExcel ? 'animate-pulse' : ''}`} />
+                <span>{importingExcel ? 'Memuat naik...' : 'Muat Naik'}</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -363,30 +402,50 @@ export function AssetsPage() {
 
       {/* Ringkasan Ringkas Aset */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 shadow-sm">
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('ACTIVE')}
+          className="text-left bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between"
+        >
           <div className="text-xs font-semibold text-emerald-100">Aset Aktif</div>
           <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
             {summary.activeCount}
           </div>
-        </div>
-        <div className="bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-[11px] text-emerald-100/90 mt-2">Klik untuk perincian →</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('TOTAL_VALUE')}
+          className="text-left bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-4 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between"
+        >
           <div className="text-xs font-semibold text-blue-100">Jumlah Nilai Perolehan</div>
           <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {formatRM(summary.totalValue)}
           </div>
-        </div>
-        <div className="bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-[11px] text-blue-100/90 mt-2">Klik untuk perincian →</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('REPAIR')}
+          className="text-left bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl p-4 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between"
+        >
           <div className="text-xs font-semibold text-amber-100">Dalam Pembaikan</div>
           <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {summary.repairCount}
           </div>
-        </div>
-        <div className="bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-[11px] text-amber-100/90 mt-2">Klik untuk perincian →</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('WARRANTY_EXPIRING')}
+          className="text-left bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-4 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between"
+        >
           <div className="text-xs font-semibold text-purple-100">Waranti Tamat ≤30 Hari</div>
           <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {summary.warrantyExpiring}
           </div>
-        </div>
+          <div className="text-[11px] text-purple-100/90 mt-2">Klik untuk perincian →</div>
+        </button>
       </div>
 
       {/* Bar Carian, Penapis dan Susunan */}
@@ -621,6 +680,7 @@ export function AssetsPage() {
                               }}
                               className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
                               aria-label={`Sunting ${asset.name}`}
+                              title="Sunting"
                             >
                               <Edit3 className="w-4 h-4" />
                             </button>
@@ -722,9 +782,11 @@ export function AssetsPage() {
                           setEditingAsset(asset);
                           setModalOpen(true);
                         }}
-                        className="py-2 px-3 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 min-h-[40px]"
+                        className="p-2.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 min-h-[40px] inline-flex items-center justify-center"
+                        aria-label={`Sunting ${asset.name}`}
+                        title="Sunting"
                       >
-                        Sunting
+                        <Edit3 className="w-4 h-4" />
                       </button>
                     )}
                     {isAdmin && (
@@ -835,6 +897,157 @@ export function AssetsPage() {
                 className="px-4 py-2 rounded-lg bg-[#0F172A] text-white text-xs font-semibold"
               >
                 {processingArchive ? 'Memproses...' : 'Sahkan'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal Perincian Flashcard Aset */}
+      {flashcardModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-bold text-slate-900">
+                  {flashcardModal === 'ACTIVE' && `Perincian Aset Aktif (${summary.activeCount})`}
+                  {flashcardModal === 'TOTAL_VALUE' && `Perincian Nilai Perolehan Aset (${summary.nonArchived.length} aset)`}
+                  {flashcardModal === 'REPAIR' && `Perincian Aset Dalam Pembaikan (${summary.repairCount})`}
+                  {flashcardModal === 'WARRANTY_EXPIRING' && `Waranti Tamat Dalam ≤30 Hari (${summary.warrantyExpiring})`}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {flashcardModal === 'TOTAL_VALUE'
+                    ? `Jumlah keseluruhan (tidak termasuk aset diarkibkan): ${formatRM(summary.totalValue)}`
+                    : 'Klik pada nama aset untuk membuka halaman profil terperinci.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFlashcardModal(null)}
+                className="p-2 text-slate-400 hover:text-slate-700 rounded-lg"
+                aria-label="Tutup perincian"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5 space-y-5">
+              {flashcardModal === 'TOTAL_VALUE' && summary.categoryValueBreakdown.length > 0 && (
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                    Pecahan Nilai Mengikut Kategori
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {summary.categoryValueBreakdown.map((cb) => (
+                      <div
+                        key={cb.name}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                      >
+                        <span className="font-medium text-slate-700 truncate">
+                          {cb.name} ({cb.count})
+                        </span>
+                        <span className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
+                          {formatRM(cb.total)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                  Senarai Aset Berkaitan
+                </h4>
+                {(() => {
+                  const list =
+                    flashcardModal === 'ACTIVE'
+                      ? summary.activeAssets
+                      : flashcardModal === 'TOTAL_VALUE'
+                        ? summary.nonArchived
+                        : flashcardModal === 'REPAIR'
+                          ? summary.repairAssets
+                          : summary.warrantyExpiringAssets;
+
+                  if (list.length === 0) {
+                    return (
+                      <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl">
+                        Tiada aset dalam kategori ini.
+                      </div>
+                    );
+                  }
+
+                  const todayMs = new Date().setHours(0, 0, 0, 0);
+
+                  return (
+                    <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                      {list.map((asset) => {
+                        const catName = categoryNameMap.get(asset.categoryId) || asset.categoryName || '-';
+                        let daysLeftLabel = '';
+                        if (flashcardModal === 'WARRANTY_EXPIRING' && asset.warrantyExpiryDate) {
+                          const expMs = new Date(asset.warrantyExpiryDate).setHours(0, 0, 0, 0);
+                          const diffDays = Math.max(0, Math.round((expMs - todayMs) / 86400000));
+                          daysLeftLabel = diffDays === 0 ? 'Tamat hari ini' : `${diffDays} hari lagi`;
+                        }
+                        return (
+                          <div
+                            key={asset.id}
+                            className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white hover:bg-slate-50/60"
+                          >
+                            <div className="min-w-0">
+                              <Link
+                                to={`/aset/${asset.id}`}
+                                onClick={() => setFlashcardModal(null)}
+                                className="text-xs font-bold text-slate-900 hover:text-emerald-700 hover:underline block truncate"
+                              >
+                                {asset.name}
+                              </Link>
+                              <div className="text-[11px] text-slate-500 mt-0.5">
+                                <span className="font-mono">{asset.assetCode}</span> · {catName}
+                                {asset.location ? ` · ${asset.location}` : ''}
+                              </div>
+                              {flashcardModal === 'WARRANTY_EXPIRING' && asset.warrantyExpiryDate && (
+                                <div className="text-[11px] font-medium text-purple-700 mt-0.5 font-mono">
+                                  Tamat Waranti: {formatDateMY(asset.warrantyExpiryDate)} ({daysLeftLabel})
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                              <div className="text-right">
+                                <div className="font-mono text-xs font-bold text-slate-900 tabular-nums">
+                                  {formatRM(asset.purchasePrice)}
+                                </div>
+                                <div className={`text-[11px] font-semibold ${statusColorClass(asset.status)}`}>
+                                  {asset.status}
+                                </div>
+                              </div>
+                              <Link
+                                to={`/aset/${asset.id}`}
+                                onClick={() => setFlashcardModal(null)}
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-700"
+                              >
+                                Buka
+                              </Link>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setFlashcardModal(null)}
+                className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold min-h-[40px]"
+              >
+                Tutup
               </button>
             </div>
           </div>

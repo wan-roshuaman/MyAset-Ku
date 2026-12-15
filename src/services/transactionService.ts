@@ -21,6 +21,7 @@ import type {
   Family,
   MaintenanceRecord,
   Purchase,
+  ReceiptRecord,
   UsageLog,
   UsageType,
   UserProfile,
@@ -103,6 +104,7 @@ function optNum(val?: number | string | null): number | undefined {
 export interface PurchaseInput {
   assetId?: string;
   categoryId?: string;
+  subcategory?: string;
   itemName: string;
   purchaseDate: string;
   quantity: number;
@@ -110,6 +112,7 @@ export interface PurchaseInput {
   totalPrice: number;
   supplier?: string;
   paymentMethod?: string;
+  paidByUserId?: string;
   warrantyMonths?: number | '';
   receiptNumber?: string;
   receiptUrl?: string;
@@ -135,6 +138,28 @@ export function subscribePurchases(
       callback(list);
     },
     (error) => handleFirestoreError(error, OperationType.LIST, 'purchases')
+  );
+}
+
+export function subscribeReceipts(
+  familyId: string,
+  uid: string,
+  callback: (items: ReceiptRecord[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'receipts'),
+    where('familyId', '==', familyId),
+    where('memberUids', 'array-contains', uid)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<ReceiptRecord, 'id'>) }))
+        .sort((a, b) => (b.purchaseDate || '').localeCompare(a.purchaseDate || ''));
+      callback(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, 'receipts')
   );
 }
 
@@ -184,16 +209,20 @@ export async function createPurchase(
 
   const assetId = optStr(input.assetId, 128);
   const categoryId = optStr(input.categoryId, 128);
+  const subcategory = optStr(input.subcategory, 60);
   const supplier = optStr(input.supplier, 100);
   const paymentMethod = optStr(input.paymentMethod, 40);
+  const paidByUserId = optStr(input.paidByUserId, 32);
   const warrantyMonths = optNum(input.warrantyMonths);
   const receiptNumber = optStr(input.receiptNumber, 60);
   const notes = optStr(input.notes, 500);
 
   if (assetId) payload.assetId = assetId;
   if (categoryId) payload.categoryId = categoryId;
+  if (subcategory) payload.subcategory = subcategory;
   if (supplier) payload.supplier = supplier;
   if (paymentMethod) payload.paymentMethod = paymentMethod;
+  if (paidByUserId) payload.paidByUserId = paidByUserId;
   if (warrantyMonths !== undefined) payload.warrantyMonths = warrantyMonths;
   if (receiptNumber) payload.receiptNumber = receiptNumber;
   if (receiptUrl) payload.receiptUrl = receiptUrl;
@@ -259,8 +288,10 @@ export async function updatePurchase(
     totalPrice: Math.max(0, Number(input.totalPrice) || 0),
     assetId: optStr(input.assetId, 128) ?? deleteField(),
     categoryId: optStr(input.categoryId, 128) ?? deleteField(),
+    subcategory: optStr(input.subcategory, 60) ?? deleteField(),
     supplier: optStr(input.supplier, 100) ?? deleteField(),
     paymentMethod: optStr(input.paymentMethod, 40) ?? deleteField(),
+    paidByUserId: optStr(input.paidByUserId, 32) ?? deleteField(),
     warrantyMonths: optNum(input.warrantyMonths) ?? deleteField(),
     receiptNumber: optStr(input.receiptNumber, 60) ?? deleteField(),
     receiptUrl: receiptUrl ?? deleteField(),
@@ -727,4 +758,83 @@ export async function deletePurchasesByCategory(categoryId: string, password: st
   await batch.commit();
   return count;
 }
+
+export async function bulkLinkPurchasesToAsset(
+  purchaseIds: string[],
+  assetId: string,
+  family: Family,
+  actor: UserProfile,
+  assetLabel?: string,
+  receiptLabel?: string
+): Promise<number> {
+  const uniqueIds = Array.from(new Set(purchaseIds.filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    throw new Error('Tiada item pembelian dipilih untuk dipautkan.');
+  }
+
+  const cleanAssetId = assetId.trim();
+  const updateData = cleanAssetId
+    ? { assetId: cleanAssetId, updatedAt: serverTimestamp() }
+    : { assetId: deleteField(), updatedAt: serverTimestamp() };
+
+  const CHUNK_SIZE = 400;
+  try {
+    for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      chunk.forEach((pid) => {
+        batch.update(doc(db, 'purchases', pid), updateData);
+      });
+      if (i + CHUNK_SIZE >= uniqueIds.length) {
+        batch.set(doc(db, 'auditLogs', generateId('log')), {
+          familyId: family.id,
+          superAdminUids: [family.ownerUid],
+          actorUid: actor.uid,
+          actorUserId: actor.userId,
+          action: cleanAssetId ? 'PAUT_ASET_PUKAL' : 'NYAHPAUT_ASET_PUKAL',
+          targetCollection: 'purchases',
+          targetId: receiptLabel || cleanAssetId || uniqueIds[0],
+          details: cleanAssetId
+            ? `${uniqueIds.length} item pembelian${receiptLabel ? ` (Resit: ${receiptLabel})` : ''} dipautkan kepada aset "${assetLabel || cleanAssetId}".`
+            : `${uniqueIds.length} item pembelian${receiptLabel ? ` (Resit: ${receiptLabel})` : ''} dinyahpaut daripada aset.`,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          createdBy: actor.uid,
+        });
+      }
+      await batch.commit();
+    }
+    return uniqueIds.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `purchases/${uniqueIds[0]}`);
+  }
+}
+
+export async function deleteMaintenance(
+  record: MaintenanceRecord,
+  family: Family,
+  actor: UserProfile
+): Promise<void> {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'maintenance', record.id));
+  batch.set(doc(db, 'auditLogs', generateId('log')), {
+    familyId: family.id,
+    superAdminUids: [family.ownerUid],
+    actorUid: actor.uid,
+    actorUserId: actor.userId,
+    action: 'PADAM_SERVIS',
+    targetCollection: 'maintenance',
+    targetId: record.id,
+    details: `Rekod servis "${record.maintenanceType}" (${record.maintenanceCode}) dipadamkan.`,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    createdBy: actor.uid,
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `maintenance/${record.id}`);
+  }
+}
+
 

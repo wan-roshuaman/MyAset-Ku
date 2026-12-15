@@ -30,6 +30,10 @@
           "pattern": "^[a-zA-Z0-9_-]+$",
           "description": "UID ketua atau pentadbir utama keluarga"
         },
+        "memberUserIds": {
+          "type": "array",
+          "description": "Senarai ID Pengguna ahli aktif dalam keluarga (tanpa PII)"
+        },
         "currency": {
           "type": "string",
           "enum": ["MYR"],
@@ -323,6 +327,10 @@
           "type": "string",
           "maxLength": 128
         },
+        "subcategory": {
+          "type": "string",
+          "maxLength": 60
+        },
         "itemName": {
           "type": "string",
           "minLength": 2,
@@ -349,6 +357,10 @@
         "paymentMethod": {
           "type": "string",
           "maxLength": 40
+        },
+        "paidByUserId": {
+          "type": "string",
+          "maxLength": 32
         },
         "warrantyMonths": {
           "type": "number"

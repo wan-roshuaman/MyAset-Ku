@@ -12,6 +12,7 @@ import {
   Gauge,
   Plus,
   Search,
+  Trash2,
   Upload,
   Wrench,
   X,
@@ -27,6 +28,7 @@ import {
 import { subscribeCategories } from '../services/firestoreService';
 import {
   createMaintenance,
+  deleteMaintenance,
   subscribeMaintenance,
   updateMaintenance,
   type MaintenanceInput,
@@ -35,18 +37,33 @@ import type { Asset, Category, MaintenanceRecord } from '../types';
 import { formatDateMY, formatRM, toISODate, VALIDATION_LIMITS } from '../utils/formatters';
 
 type MaintSortKey = 'maintenanceDate' | 'maintenanceType' | 'serviceProvider' | 'odometer' | 'cost';
+type ServiceMode = 'KENDERAAN' | 'BUKAN_KENDERAAN';
 
-const PRESET_SERVICE_TYPES = [
+const VEHICLE_PRESET_SERVICE_TYPES = [
   'Tukar minyak enjin / minyak hitam',
   'Tukar penapis minyak & penapis udara',
   'Servis penuh berkala',
-  'Tukar bateri',
+  'Tukar belting / CVT / rantai',
+  'Tukar bateri kenderaan',
   'Tukar tayar / penjajaran',
   'Servis brek',
-  'Servis penyaman udara',
+  'Servis penghawa dingin kenderaan',
+  'Pemeriksaan & pembaikan am kenderaan',
+];
+
+const NON_VEHICLE_PRESET_SERVICE_TYPES = [
+  'Servis penyaman udara (Aircond)',
+  'Tukar penapis air / servis penapis',
   'Pembaikan peralatan elektrik',
+  'Servis mesin basuh / peti sejuk',
+  'Penyelenggaraan perabot & kelengkapan rumah',
   'Pemeriksaan & penyelenggaraan am',
 ];
+
+const ALL_PRESET_SERVICE_TYPES = new Set([
+  ...VEHICLE_PRESET_SERVICE_TYPES,
+  ...NON_VEHICLE_PRESET_SERVICE_TYPES,
+]);
 
 type MaintTab = 'SEMUA' | 'KENDERAAN' | 'PERALATAN';
 
@@ -72,11 +89,18 @@ export function MaintenancePage() {
     key: 'maintenanceDate',
     dir: 'desc',
   });
-  const [currentPage, setCurrentPage] = useState(1);
+  const [vehiclePage, setVehiclePage] = useState(1);
+  const [nonVehiclePage, setNonVehiclePage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<MaintenanceRecord | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<MaintenanceRecord | null>(null);
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const [flashcardModal, setFlashcardModal] = useState<
+    'TOTAL_COST' | 'TOTAL_COUNT' | 'VEHICLE' | 'UPCOMING' | null
+  >(null);
   const [submitting, setSubmitting] = useState(false);
   const [importingExcel, setImportingExcel] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -87,9 +111,10 @@ export function MaintenancePage() {
   } | null>(null);
 
   // Form states
+  const [serviceMode, setServiceMode] = useState<ServiceMode>('KENDERAAN');
   const [assetId, setAssetId] = useState('');
   const [maintenanceDate, setMaintenanceDate] = useState(toISODate(new Date()));
-  const [serviceTypeSelect, setServiceTypeSelect] = useState(PRESET_SERVICE_TYPES[0]);
+  const [serviceTypeSelect, setServiceTypeSelect] = useState(VEHICLE_PRESET_SERVICE_TYPES[0]);
   const [customServiceType, setCustomServiceType] = useState('');
   const [cost, setCost] = useState('0');
   const [odometer, setOdometer] = useState('');
@@ -134,7 +159,15 @@ export function MaintenancePage() {
   const isVehicleAsset = (asset?: Asset, record?: MaintenanceRecord) => {
     if (asset && vehicleCategoryIds.has(asset.categoryId)) return true;
     const catName = (asset?.categoryName || '').toLowerCase();
-    if (catName.includes('kenderaan') || catName.includes('kereta') || catName.includes('motosikal')) {
+    const subName = (asset?.subcategory || '').toLowerCase();
+    if (
+      catName.includes('kenderaan') ||
+      catName.includes('kereta') ||
+      catName.includes('motosikal') ||
+      subName.includes('kenderaan') ||
+      subName.includes('kereta') ||
+      subName.includes('motosikal')
+    ) {
       return true;
     }
     if (record && (record.odometer !== undefined || record.nextServiceOdometer !== undefined)) {
@@ -149,6 +182,16 @@ export function MaintenancePage() {
         .filter((a) => a.status !== 'Diarkibkan')
         .sort((a, b) => a.name.localeCompare(b.name, 'ms')),
     [assets]
+  );
+
+  const linkableVehicleAssets = useMemo(
+    () => linkableAssets.filter((a) => isVehicleAsset(a)),
+    [linkableAssets, vehicleCategoryIds]
+  );
+
+  const linkableNonVehicleAssets = useMemo(
+    () => linkableAssets.filter((a) => !isVehicleAsset(a)),
+    [linkableAssets, vehicleCategoryIds]
   );
 
   const availableYears = useMemo(() => {
@@ -233,9 +276,12 @@ export function MaintenancePage() {
     return list.sort((a, b) => {
       switch (maintSort.key) {
         case 'maintenanceType': {
-          const cmp = a.maintenanceType.localeCompare(b.maintenanceType, 'ms');
-          if (cmp !== 0) return cmp * dir;
-          return (assetMap.get(a.assetId)?.name || '').localeCompare(assetMap.get(b.assetId)?.name || '', 'ms') * dir;
+          const assetCmp = (assetMap.get(a.assetId)?.name || '').localeCompare(
+            assetMap.get(b.assetId)?.name || '',
+            'ms'
+          );
+          if (assetCmp !== 0) return assetCmp * dir;
+          return a.maintenanceType.localeCompare(b.maintenanceType, 'ms') * dir;
         }
         case 'serviceProvider':
           return (a.serviceProvider || a.partsReplaced || '').localeCompare(
@@ -256,6 +302,16 @@ export function MaintenancePage() {
     });
   }, [records, activeTab, assetFilter, yearFilter, searchTerm, maintSort, assetMap, vehicleCategoryIds]);
 
+  const vehicleFilteredRecords = useMemo(
+    () => filteredRecords.filter((r) => isVehicleAsset(assetMap.get(r.assetId), r)),
+    [filteredRecords, assetMap, vehicleCategoryIds]
+  );
+
+  const nonVehicleFilteredRecords = useMemo(
+    () => filteredRecords.filter((r) => !isVehicleAsset(assetMap.get(r.assetId), r)),
+    [filteredRecords, assetMap, vehicleCategoryIds]
+  );
+
   const sortOrderDropdownValue: 'TERBARU' | 'TERLAMA' | 'CUSTOM' =
     maintSort.key === 'maintenanceDate'
       ? maintSort.dir === 'desc'
@@ -264,29 +320,55 @@ export function MaintenancePage() {
       : 'CUSTOM';
 
   useEffect(() => {
-    setCurrentPage(1);
+    setVehiclePage(1);
+    setNonVehiclePage(1);
   }, [activeTab, assetFilter, yearFilter, searchTerm, maintSort, pageSize]);
-
-  const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
-  const safePage = Math.min(currentPage, totalPages);
-  const paginatedRecords = useMemo(() => {
-    const start = (safePage - 1) * pageSize;
-    return filteredRecords.slice(start, start + pageSize);
-  }, [filteredRecords, safePage, pageSize]);
 
   const filteredTotalCost = useMemo(
     () => filteredRecords.reduce((sum, r) => sum + (r.cost || 0), 0),
     [filteredRecords]
   );
 
-  const openCreateModal = (preselectedAssetId?: string) => {
+  const openCreateModal = (preselectedAssetId?: string, preselectedMode?: ServiceMode) => {
     setEditingRecord(null);
+    const chosenAsset = preselectedAssetId
+      ? assetMap.get(preselectedAssetId)
+      : assetFilter !== 'SEMUA'
+        ? assetMap.get(assetFilter)
+        : undefined;
+
+    const initialMode: ServiceMode =
+      preselectedMode ||
+      (chosenAsset
+        ? isVehicleAsset(chosenAsset)
+          ? 'KENDERAAN'
+          : 'BUKAN_KENDERAAN'
+        : activeTab === 'PERALATAN'
+          ? 'BUKAN_KENDERAAN'
+          : 'KENDERAAN');
+
+    const candidatePool =
+      initialMode === 'KENDERAAN'
+        ? linkableVehicleAssets.length > 0
+          ? linkableVehicleAssets
+          : linkableAssets
+        : linkableNonVehicleAssets.length > 0
+          ? linkableNonVehicleAssets
+          : linkableAssets;
+
     const defaultAsset =
-      preselectedAssetId ||
-      (assetFilter !== 'SEMUA' ? assetFilter : linkableAssets[0]?.id || '');
+      chosenAsset && chosenAsset.status !== 'Diarkibkan'
+        ? chosenAsset.id
+        : candidatePool[0]?.id || linkableAssets[0]?.id || '';
+
+    setServiceMode(initialMode);
     setAssetId(defaultAsset);
     setMaintenanceDate(toISODate(new Date()));
-    setServiceTypeSelect(PRESET_SERVICE_TYPES[0]);
+    setServiceTypeSelect(
+      initialMode === 'KENDERAAN'
+        ? VEHICLE_PRESET_SERVICE_TYPES[0]
+        : NON_VEHICLE_PRESET_SERVICE_TYPES[0]
+    );
     setCustomServiceType('');
     setCost('0');
     setOdometer('');
@@ -304,22 +386,39 @@ export function MaintenancePage() {
 
   const openEditModal = (record: MaintenanceRecord) => {
     setEditingRecord(record);
+    const asset = assetMap.get(record.assetId);
+    const initialMode: ServiceMode = isVehicleAsset(asset, record) ? 'KENDERAAN' : 'BUKAN_KENDERAAN';
+    const modePresets =
+      initialMode === 'KENDERAAN'
+        ? VEHICLE_PRESET_SERVICE_TYPES
+        : NON_VEHICLE_PRESET_SERVICE_TYPES;
+
+    setServiceMode(initialMode);
     setAssetId(record.assetId);
     setMaintenanceDate(record.maintenanceDate || toISODate(new Date()));
-    if (PRESET_SERVICE_TYPES.includes(record.maintenanceType)) {
-      setServiceTypeSelect(record.maintenanceType);
-      setCustomServiceType('');
+    if (modePresets.includes(record.maintenanceType) || ALL_PRESET_SERVICE_TYPES.has(record.maintenanceType)) {
+      if (modePresets.includes(record.maintenanceType)) {
+        setServiceTypeSelect(record.maintenanceType);
+        setCustomServiceType('');
+      } else {
+        setServiceTypeSelect('LAIN');
+        setCustomServiceType(record.maintenanceType);
+      }
     } else {
       setServiceTypeSelect('LAIN');
       setCustomServiceType(record.maintenanceType);
     }
     setCost(String(record.cost ?? 0));
     setOdometer(
-      record.odometer !== undefined && record.odometer !== null ? String(record.odometer) : ''
+      initialMode === 'KENDERAAN' && record.odometer !== undefined && record.odometer !== null
+        ? String(record.odometer)
+        : ''
     );
     setNextServiceDate(record.nextServiceDate || '');
     setNextServiceOdometer(
-      record.nextServiceOdometer !== undefined && record.nextServiceOdometer !== null
+      initialMode === 'KENDERAAN' &&
+        record.nextServiceOdometer !== undefined &&
+        record.nextServiceOdometer !== null
         ? String(record.nextServiceOdometer)
         : ''
     );
@@ -331,6 +430,28 @@ export function MaintenancePage() {
     setReceiptFile(null);
     setFormError('');
     setModalOpen(true);
+  };
+
+  const handleServiceModeChange = (nextMode: ServiceMode) => {
+    setServiceMode(nextMode);
+    const presets =
+      nextMode === 'KENDERAAN'
+        ? VEHICLE_PRESET_SERVICE_TYPES
+        : NON_VEHICLE_PRESET_SERVICE_TYPES;
+    if (serviceTypeSelect !== 'LAIN' && !presets.includes(serviceTypeSelect)) {
+      setServiceTypeSelect(presets[0]);
+    }
+    if (nextMode === 'BUKAN_KENDERAAN') {
+      setOdometer('');
+      setNextServiceOdometer('');
+    }
+    if (!editingRecord) {
+      const pool =
+        nextMode === 'KENDERAAN' ? linkableVehicleAssets : linkableNonVehicleAssets;
+      if (pool.length > 0 && !pool.some((a) => a.id === assetId)) {
+        setAssetId(pool[0].id);
+      }
+    }
   };
 
   const handleReceiptSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -373,11 +494,16 @@ export function MaintenancePage() {
       setFormError('Kos servis tidak boleh negatif.');
       return;
     }
-    if (odometer !== '' && (Number.isNaN(Number(odometer)) || Number(odometer) < 0)) {
+    if (
+      serviceMode === 'KENDERAAN' &&
+      odometer !== '' &&
+      (Number.isNaN(Number(odometer)) || Number(odometer) < 0)
+    ) {
       setFormError('Bacaan odometer tidak sah.');
       return;
     }
     if (
+      serviceMode === 'KENDERAAN' &&
       nextServiceOdometer !== '' &&
       (Number.isNaN(Number(nextServiceOdometer)) || Number(nextServiceOdometer) < 0)
     ) {
@@ -390,9 +516,12 @@ export function MaintenancePage() {
       maintenanceDate,
       maintenanceType: resolvedType,
       cost: costNum,
-      odometer: odometer !== '' ? Number(odometer) : '',
+      odometer: serviceMode === 'KENDERAAN' && odometer !== '' ? Number(odometer) : '',
       nextServiceDate: nextServiceDate || undefined,
-      nextServiceOdometer: nextServiceOdometer !== '' ? Number(nextServiceOdometer) : '',
+      nextServiceOdometer:
+        serviceMode === 'KENDERAAN' && nextServiceOdometer !== ''
+          ? Number(nextServiceOdometer)
+          : '',
       partsReplaced: partsReplaced.trim() || undefined,
       serviceProvider: serviceProvider.trim() || undefined,
       description: description.trim() || undefined,
@@ -431,7 +560,7 @@ export function MaintenancePage() {
   };
 
   const handleExportMaintenance = () => {
-    if (!family) return;
+    if (!family || !isAdmin) return;
     const hasCustomFilter = Boolean(
       activeTab !== 'SEMUA' || searchTerm.trim() || assetFilter !== 'SEMUA' || yearFilter !== 'SEMUA'
     );
@@ -446,7 +575,7 @@ export function MaintenancePage() {
   const handleImportMaintenanceFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !family || !profile) return;
+    if (!file || !family || !profile || !isAdmin) return;
 
     setImportingExcel(true);
     setFeedback(null);
@@ -466,16 +595,441 @@ export function MaintenancePage() {
     }
   };
 
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !family || !profile || !isAdmin) return;
+    setDeleteSubmitting(true);
+    setDeleteError('');
+    try {
+      await deleteMaintenance(deleteTarget, family, profile);
+      setFeedback({
+        type: 'success',
+        message: `Rekod servis "${deleteTarget.maintenanceType}" (${deleteTarget.maintenanceCode}) berjaya dipadamkan.`,
+      });
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Gagal memadamkan rekod servis.');
+    } finally {
+      setDeleteSubmitting(false);
+    }
+  };
+
   if (!family || !profile) return null;
+
+  const todayIsoStr = toISODate(new Date());
+  const vehicleMaintRecords = records.filter((r) => isVehicleAsset(assetMap.get(r.assetId), r));
+  const upcomingMaintRecords = records
+    .filter((r) => r.nextServiceDate && r.nextServiceDate >= todayIsoStr)
+    .sort((a, b) => (a.nextServiceDate || '').localeCompare(b.nextServiceDate || ''));
 
   const selectedModalAsset = assetMap.get(assetId);
   const selectedModalCat = selectedModalAsset
     ? categoryMap.get(selectedModalAsset.categoryId)
     : undefined;
-  const isModalVehicle = isVehicleAsset(selectedModalAsset);
+  const isModalVehicle = serviceMode === 'KENDERAAN';
+  const modalSelectableAssets = useMemo(() => {
+    if (serviceMode === 'KENDERAAN') {
+      return linkableVehicleAssets.length > 0 ? linkableVehicleAssets : linkableAssets;
+    }
+    return linkableNonVehicleAssets.length > 0 ? linkableNonVehicleAssets : linkableAssets;
+  }, [serviceMode, linkableVehicleAssets, linkableNonVehicleAssets, linkableAssets]);
+  const modalPresetServiceTypes = isModalVehicle
+    ? VEHICLE_PRESET_SERVICE_TYPES
+    : NON_VEHICLE_PRESET_SERVICE_TYPES;
 
-  const startIndex = filteredRecords.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
-  const endIndex = Math.min(safePage * pageSize, filteredRecords.length);
+  const renderMaintenanceGroupSection = ({
+    title,
+    subtitle,
+    groupRecords,
+    includeOdometer,
+    page,
+    setPage,
+    modeForCreate,
+  }: {
+    title: string;
+    subtitle: string;
+    groupRecords: MaintenanceRecord[];
+    includeOdometer: boolean;
+    page: number;
+    setPage: React.Dispatch<React.SetStateAction<number>>;
+    modeForCreate: ServiceMode;
+  }) => {
+    const groupTotalCost = groupRecords.reduce((sum, r) => sum + (r.cost || 0), 0);
+    const totalPagesGroup = Math.max(1, Math.ceil(groupRecords.length / pageSize));
+    const safePageGroup = Math.min(page, totalPagesGroup);
+    const paginatedGroup = groupRecords.slice(
+      (safePageGroup - 1) * pageSize,
+      safePageGroup * pageSize
+    );
+    const startIdxGroup = groupRecords.length === 0 ? 0 : (safePageGroup - 1) * pageSize + 1;
+    const endIdxGroup = Math.min(safePageGroup * pageSize, groupRecords.length);
+
+    return (
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        {/* Section Group Header */}
+        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div
+              className={`p-2 rounded-lg shrink-0 ${
+                includeOdometer
+                  ? 'bg-emerald-100 text-emerald-700'
+                  : 'bg-indigo-100 text-indigo-700'
+              }`}
+            >
+              {includeOdometer ? <Car className="w-4 h-4" /> : <Wrench className="w-4 h-4" />}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <h3 className="text-sm font-bold text-slate-900">{title}</h3>
+                <span className="font-mono text-xs font-semibold text-slate-600 tabular-nums">
+                  ({groupRecords.length} rekod · {formatRM(groupTotalCost)})
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">{subtitle}</p>
+            </div>
+          </div>
+
+          {linkableAssets.length > 0 && (
+            <button
+              type="button"
+              onClick={() => openCreateModal(undefined, modeForCreate)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-600 bg-white hover:bg-emerald-50 text-emerald-700 text-xs font-semibold whitespace-nowrap self-start sm:self-auto min-h-[38px]"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>
+                {includeOdometer ? 'Tambah Servis Kenderaan' : 'Tambah Servis Bukan Kenderaan'}
+              </span>
+            </button>
+          )}
+        </div>
+
+        {groupRecords.length === 0 ? (
+          <div className="px-5 py-8 text-center text-xs text-slate-500">
+            Tiada rekod dalam kumpulan ini yang sepadan dengan penapis semasa.
+          </div>
+        ) : (
+          <>
+            {/* Desktop Table */}
+            <div className="hidden lg:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/60 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    <SortableTh
+                      label="Tarikh & Kod"
+                      sortKey="maintenanceDate"
+                      currentSort={maintSort}
+                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
+                    />
+                    <SortableTh
+                      label="Aset & Jenis Servis"
+                      sortKey="maintenanceType"
+                      currentSort={maintSort}
+                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k))}
+                    />
+                    <SortableTh
+                      label="Alat Ganti & Bengkel"
+                      sortKey="serviceProvider"
+                      currentSort={maintSort}
+                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k))}
+                    />
+                    {includeOdometer ? (
+                      <SortableTh
+                        label="Odometer & Servis Seterusnya"
+                        sortKey="odometer"
+                        currentSort={maintSort}
+                        onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
+                    ) : (
+                      <th className="py-3 px-4">Jadual Servis Seterusnya</th>
+                    )}
+                    <SortableTh
+                      label="Kos (RM)"
+                      sortKey="cost"
+                      align="right"
+                      currentSort={maintSort}
+                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
+                    />
+                    <th className="py-3 px-4">Resit</th>
+                    <th className="py-3 px-4 text-right">Tindakan</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {paginatedGroup.map((r) => {
+                    const asset = assetMap.get(r.assetId);
+                    const canEdit = isAdmin || r.createdBy === profile.uid;
+                    return (
+                      <tr key={r.id} className="hover:bg-slate-50/70">
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <div className="font-mono font-medium text-slate-900 tabular-nums">
+                            {formatDateMY(r.maintenanceDate)}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                            {r.maintenanceCode}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-semibold text-slate-900">
+                            {asset ? (
+                              <Link
+                                to={`/aset/${asset.id}`}
+                                className="text-emerald-700 hover:underline"
+                              >
+                                {asset.name}
+                              </Link>
+                            ) : (
+                              <span>Aset dipadam</span>
+                            )}
+                            {asset?.categoryName ? (
+                              <span className="text-slate-600 font-medium"> · {asset.categoryName}</span>
+                            ) : null}
+                          </div>
+                          <div className="text-xs text-slate-700 mt-0.5">{r.maintenanceType}</div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="text-slate-800">{r.partsReplaced || '-'}</div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {r.serviceProvider || 'Bengkel / juruteknik tidak dinyatakan'}
+                          </div>
+                        </td>
+                        {includeOdometer ? (
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <div className="font-mono text-slate-700 tabular-nums">
+                              {r.odometer !== undefined
+                                ? `${r.odometer.toLocaleString('en-MY')} km`
+                                : 'Tiada odometer'}
+                            </div>
+                            {(r.nextServiceDate || r.nextServiceOdometer !== undefined) && (
+                              <div className="text-[11px] text-amber-700 font-mono mt-0.5 tabular-nums">
+                                Seterusnya:{' '}
+                                {r.nextServiceDate ? formatDateMY(r.nextServiceDate) : ''}
+                                {r.nextServiceDate && r.nextServiceOdometer !== undefined ? ' · ' : ''}
+                                {r.nextServiceOdometer !== undefined
+                                  ? `${r.nextServiceOdometer.toLocaleString('en-MY')} km`
+                                  : ''}
+                              </div>
+                            )}
+                          </td>
+                        ) : (
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            {r.nextServiceDate ? (
+                              <div className="font-mono text-amber-700 font-medium tabular-nums">
+                                {formatDateMY(r.nextServiceDate)}
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">Tiada jadual</span>
+                            )}
+                          </td>
+                        )}
+                        <td className="py-3.5 px-4 text-right font-mono font-semibold text-slate-900 whitespace-nowrap tabular-nums">
+                          {formatRM(r.cost)}
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          {r.receiptUrl ? (
+                            <a
+                              href={r.receiptUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-medium"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>Resit</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          ) : (
+                            <span className="text-slate-400">Tiada</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          {canEdit || isAdmin ? (
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(r)}
+                                  className="inline-flex items-center justify-center px-2.5 py-1.5 rounded-md border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-medium min-h-[36px]"
+                                  aria-label={`Sunting ${r.maintenanceCode}`}
+                                  title="Sunting"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeleteTarget(r);
+                                    setDeleteError('');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-red-200 text-red-700 hover:bg-red-50 text-xs font-medium min-h-[36px]"
+                                  aria-label={`Padam rekod ${r.maintenanceCode}`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Padam</span>
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">Lihat sahaja</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Cards */}
+            <div className="lg:hidden divide-y divide-slate-200">
+              {paginatedGroup.map((r) => {
+                const asset = assetMap.get(r.assetId);
+                const canEdit = isAdmin || r.createdBy === profile.uid;
+                return (
+                  <div key={r.id} className="p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900">
+                          {asset ? (
+                            <Link
+                              to={`/aset/${asset.id}`}
+                              className="text-emerald-700 hover:underline"
+                            >
+                              {asset.name}
+                            </Link>
+                          ) : (
+                            <span>Aset dipadam</span>
+                          )}
+                          {asset?.categoryName ? (
+                            <span className="text-slate-600 font-medium"> · {asset.categoryName}</span>
+                          ) : null}
+                        </div>
+                        <div className="text-xs font-medium text-slate-800 mt-0.5">
+                          {r.maintenanceType}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                          {formatDateMY(r.maintenanceDate)} · {r.maintenanceCode}
+                        </div>
+                      </div>
+                      <div className="font-mono text-sm font-bold text-slate-900 whitespace-nowrap tabular-nums">
+                        {formatRM(r.cost)}
+                      </div>
+                    </div>
+
+                    <div className="text-xs text-slate-600 space-y-1">
+                      {r.partsReplaced && <div>Alat ganti: {r.partsReplaced}</div>}
+                      {r.serviceProvider && <div>Penyedia servis: {r.serviceProvider}</div>}
+                      {includeOdometer && r.odometer !== undefined && (
+                        <div className="font-mono tabular-nums">
+                          Odometer: {r.odometer.toLocaleString('en-MY')} km
+                        </div>
+                      )}
+                      {(r.nextServiceDate || (includeOdometer && r.nextServiceOdometer !== undefined)) && (
+                        <div className="text-amber-700 font-mono tabular-nums">
+                          Servis seterusnya:{' '}
+                          {r.nextServiceDate ? formatDateMY(r.nextServiceDate) : '-'}
+                          {includeOdometer && r.nextServiceOdometer !== undefined
+                            ? ` (${r.nextServiceOdometer.toLocaleString('en-MY')} km)`
+                            : ''}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      {r.receiptUrl ? (
+                        <a
+                          href={r.receiptUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 hover:underline min-h-[44px]"
+                        >
+                          <FileText className="w-4 h-4" />
+                          <span>Buka Resit</span>
+                        </a>
+                      ) : (
+                        <span className="text-xs text-slate-400">Tiada resit</span>
+                      )}
+
+                      {(canEdit || isAdmin) && (
+                        <div className="flex items-center gap-1.5">
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(r)}
+                              className="inline-flex items-center justify-center p-2.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                              aria-label={`Sunting ${r.maintenanceCode}`}
+                              title="Sunting"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                          )}
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeleteTarget(r);
+                                setDeleteError('');
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50 min-h-[44px]"
+                              aria-label={`Padam rekod ${r.maintenanceCode}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Padam</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Pagination */}
+            <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-slate-600">
+              <div className="flex items-center gap-2">
+                <span className="tabular-nums">
+                  Memaparkan {startIdxGroup}–{endIdxGroup} daripada {groupRecords.length} rekod
+                </span>
+                <select
+                  aria-label={`Bilangan rekod ${title}`}
+                  value={pageSize}
+                  onChange={(e) => setPageSize(Number(e.target.value))}
+                  className="px-2 py-1 border border-slate-300 rounded bg-white text-xs"
+                >
+                  <option value={10}>10 / halaman</option>
+                  <option value={20}>20 / halaman</option>
+                  <option value={50}>50 / halaman</option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePageGroup <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-300 bg-white disabled:opacity-40 hover:bg-slate-50 min-h-[36px]"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Sebelum</span>
+                </button>
+                <span className="px-2 font-mono tabular-nums">
+                  {safePageGroup} / {totalPagesGroup}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePageGroup >= totalPagesGroup}
+                  onClick={() => setPage((p) => Math.min(totalPagesGroup, p + 1))}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-300 bg-white disabled:opacity-40 hover:bg-slate-50 min-h-[36px]"
+                >
+                  <span>Seterusnya</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -486,36 +1040,40 @@ export function MaintenancePage() {
             Servis &amp; Penyelenggaraan
           </h2>
           <p className="text-sm text-slate-600 mt-0.5">
-            Rekod sejarah servis peralatan elektrik, kereta, motosikal dan kelengkapan rumah beserta odometer serta jadual servis seterusnya.
+            Rekod sejarah servis kenderaan, motosikal, peralatan elektrik dan kelengkapan rumah yang diasingkan mengikut keperluan odometer.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={handleExportMaintenance}
-            disabled={loading}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
-          >
-            <Download className="w-4 h-4 text-emerald-700" />
-            <span>Muat Turun</span>
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.xls,.csv"
-            onChange={handleImportMaintenanceFile}
-            className="hidden"
-            aria-label="Muat naik fail Excel servis"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={importingExcel}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
-          >
-            <Upload className={`w-4 h-4 text-indigo-700 ${importingExcel ? 'animate-pulse' : ''}`} />
-            <span>{importingExcel ? 'Memuat naik...' : 'Muat Naik'}</span>
-          </button>
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportMaintenance}
+                disabled={loading}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+              >
+                <Download className="w-4 h-4 text-emerald-700" />
+                <span>Muat Turun</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleImportMaintenanceFile}
+                className="hidden"
+                aria-label="Muat naik fail Excel servis"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={importingExcel}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+              >
+                <Upload className={`w-4 h-4 text-indigo-700 ${importingExcel ? 'animate-pulse' : ''}`} />
+                <span>{importingExcel ? 'Memuat naik...' : 'Muat Naik'}</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
             disabled={linkableAssets.length === 0}
@@ -562,33 +1120,52 @@ export function MaintenancePage() {
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-4 shadow-sm">
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('TOTAL_COST')}
+          className="text-left bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-4 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between"
+        >
           <div className="text-xs font-semibold text-purple-100">Jumlah Kos Penyelenggaraan</div>
           <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {formatRM(summary.totalCost)}
           </div>
-        </div>
-        <div className="bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-[11px] text-purple-200/90 mt-2">Klik untuk perincian →</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('TOTAL_COUNT')}
+          className="text-left bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-4 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between"
+        >
           <div className="text-xs font-semibold text-blue-100">Jumlah Rekod Servis</div>
           <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
             {summary.totalCount}
           </div>
-        </div>
-        <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-[11px] text-blue-100/90 mt-2">Klik untuk perincian →</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('VEHICLE')}
+          className="text-left bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between"
+        >
           <div className="text-xs font-semibold text-emerald-100">Servis Kenderaan &amp; Motosikal</div>
           <div className="font-mono text-xl font-bold text-white mt-1 tabular-nums">
             {formatRM(summary.vehicleCost)}
           </div>
-          <div className="text-[11px] text-emerald-100/90 mt-0.5 tabular-nums">
-            {summary.vehicleCount} rekod servis
+          <div className="text-[11px] text-emerald-100/90 mt-2 tabular-nums">
+            {summary.vehicleCount} rekod · Lihat perincian →
           </div>
-        </div>
-        <div className="bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl p-4 shadow-sm">
+        </button>
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('UPCOMING')}
+          className="text-left bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl p-4 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between"
+        >
           <div className="text-xs font-semibold text-amber-100">Jadual Servis Akan Datang</div>
           <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
             {summary.upcomingCount}
           </div>
-        </div>
+          <div className="text-[11px] text-amber-100/90 mt-2">Klik untuk perincian →</div>
+        </button>
       </div>
 
       {/* Tabs */}
@@ -810,7 +1387,7 @@ export function MaintenancePage() {
         </div>
       </div>
 
-      {/* Maintenance Records List */}
+      {/* Maintenance Records List — Grouped into Servis Kenderaan vs Servis Bukan Kenderaan */}
       {loading ? (
         <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-500">
           Memuatkan rekod servis &amp; penyelenggaraan...
@@ -828,264 +1405,28 @@ export function MaintenancePage() {
           </p>
         </div>
       ) : (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          {/* Desktop Table */}
-          <div className="hidden lg:block overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                  <SortableTh
-                    label="Tarikh & Kod"
-                    sortKey="maintenanceDate"
-                    currentSort={maintSort}
-                    onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
-                  />
-                  <SortableTh
-                    label="Aset & Jenis Servis"
-                    sortKey="maintenanceType"
-                    currentSort={maintSort}
-                    onSort={(k) => setMaintSort((prev) => toggleSort(prev, k))}
-                  />
-                  <SortableTh
-                    label="Alat Ganti & Bengkel"
-                    sortKey="serviceProvider"
-                    currentSort={maintSort}
-                    onSort={(k) => setMaintSort((prev) => toggleSort(prev, k))}
-                  />
-                  <SortableTh
-                    label="Odometer & Servis Seterusnya"
-                    sortKey="odometer"
-                    currentSort={maintSort}
-                    onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
-                  />
-                  <SortableTh
-                    label="Kos (RM)"
-                    sortKey="cost"
-                    align="right"
-                    currentSort={maintSort}
-                    onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
-                  />
-                  <th className="py-3 px-4">Resit</th>
-                  <th className="py-3 px-4 text-right">Tindakan</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {paginatedRecords.map((r) => {
-                  const asset = assetMap.get(r.assetId);
-                  const canEdit = isAdmin || r.createdBy === profile.uid;
-                  return (
-                    <tr key={r.id} className="hover:bg-slate-50/70">
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        <div className="font-mono font-medium text-slate-900 tabular-nums">
-                          {formatDateMY(r.maintenanceDate)}
-                        </div>
-                        <div className="font-mono text-[11px] text-slate-500 mt-0.5">
-                          {r.maintenanceCode}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <div className="font-semibold text-slate-900">{r.maintenanceType}</div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          {asset ? (
-                            <Link
-                              to={`/aset/${asset.id}`}
-                              className="text-emerald-700 hover:underline font-medium"
-                            >
-                              {asset.name}
-                            </Link>
-                          ) : (
-                            <span>Aset dipadam</span>
-                          )}
-                          {asset?.categoryName ? ` · ${asset.categoryName}` : ''}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <div className="text-slate-800">{r.partsReplaced || '-'}</div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          {r.serviceProvider || 'Bengkel / juruteknik tidak dinyatakan'}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        <div className="font-mono text-slate-700 tabular-nums">
-                          {r.odometer !== undefined
-                            ? `${r.odometer.toLocaleString('en-MY')} km`
-                            : 'Tiada odometer'}
-                        </div>
-                        {(r.nextServiceDate || r.nextServiceOdometer !== undefined) && (
-                          <div className="text-[11px] text-amber-700 font-mono mt-0.5 tabular-nums">
-                            Seterusnya:{' '}
-                            {r.nextServiceDate ? formatDateMY(r.nextServiceDate) : ''}
-                            {r.nextServiceDate && r.nextServiceOdometer !== undefined ? ' · ' : ''}
-                            {r.nextServiceOdometer !== undefined
-                              ? `${r.nextServiceOdometer.toLocaleString('en-MY')} km`
-                              : ''}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4 text-right font-mono font-semibold text-slate-900 whitespace-nowrap tabular-nums">
-                        {formatRM(r.cost)}
-                      </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        {r.receiptUrl ? (
-                          <a
-                            href={r.receiptUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-medium"
-                          >
-                            <FileText className="w-3.5 h-3.5" />
-                            <span>Resit</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        ) : (
-                          <span className="text-slate-400">Tiada</span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        {canEdit ? (
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(r)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-medium min-h-[36px]"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            <span>Sunting</span>
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">Lihat sahaja</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Mobile Cards */}
-          <div className="lg:hidden divide-y divide-slate-200">
-            {paginatedRecords.map((r) => {
-              const asset = assetMap.get(r.assetId);
-              const canEdit = isAdmin || r.createdBy === profile.uid;
-              return (
-                <div key={r.id} className="p-4 space-y-2.5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="text-sm font-semibold text-slate-900">{r.maintenanceType}</div>
-                      <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
-                        {formatDateMY(r.maintenanceDate)} · {r.maintenanceCode}
-                      </div>
-                    </div>
-                    <div className="font-mono text-sm font-bold text-slate-900 whitespace-nowrap tabular-nums">
-                      {formatRM(r.cost)}
-                    </div>
-                  </div>
-
-                  <div className="text-xs text-slate-600 space-y-1">
-                    <div>
-                      Aset:{' '}
-                      {asset ? (
-                        <Link
-                          to={`/aset/${asset.id}`}
-                          className="text-emerald-700 font-medium hover:underline"
-                        >
-                          {asset.name}
-                        </Link>
-                      ) : (
-                        'Tidak diketahui'
-                      )}
-                    </div>
-                    {r.partsReplaced && <div>Alat ganti: {r.partsReplaced}</div>}
-                    {r.serviceProvider && <div>Penyedia servis: {r.serviceProvider}</div>}
-                    {r.odometer !== undefined && (
-                      <div className="font-mono tabular-nums">
-                        Odometer: {r.odometer.toLocaleString('en-MY')} km
-                      </div>
-                    )}
-                    {(r.nextServiceDate || r.nextServiceOdometer !== undefined) && (
-                      <div className="text-amber-700 font-mono tabular-nums">
-                        Servis seterusnya:{' '}
-                        {r.nextServiceDate ? formatDateMY(r.nextServiceDate) : '-'}{' '}
-                        {r.nextServiceOdometer !== undefined
-                          ? `(${r.nextServiceOdometer.toLocaleString('en-MY')} km)`
-                          : ''}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-between pt-1">
-                    {r.receiptUrl ? (
-                      <a
-                        href={r.receiptUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 hover:underline min-h-[44px]"
-                      >
-                        <FileText className="w-4 h-4" />
-                        <span>Buka Resit</span>
-                      </a>
-                    ) : (
-                      <span className="text-xs text-slate-400">Tiada resit</span>
-                    )}
-
-                    {canEdit && (
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(r)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 min-h-[44px]"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>Sunting</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
+        <div className="space-y-6">
+          {(activeTab === 'SEMUA' || activeTab === 'KENDERAAN') &&
+            renderMaintenanceGroupSection({
+              title: 'Kumpulan 1: Servis Kenderaan & Motosikal',
+              subtitle: 'Rekod servis kereta, motosikal & kenderaan dengan bacaan odometer dan sasaran km servis seterusnya.',
+              groupRecords: vehicleFilteredRecords,
+              includeOdometer: true,
+              page: vehiclePage,
+              setPage: setVehiclePage,
+              modeForCreate: 'KENDERAAN',
             })}
-          </div>
 
-          {/* Pagination */}
-          <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-slate-600">
-            <div className="flex items-center gap-2">
-              <span className="tabular-nums">
-                Memaparkan {startIndex}–{endIndex} daripada {filteredRecords.length} rekod
-              </span>
-              <select
-                aria-label="Bilangan rekod servis per halaman"
-                value={pageSize}
-                onChange={(e) => setPageSize(Number(e.target.value))}
-                className="px-2 py-1 border border-slate-300 rounded bg-white text-xs"
-              >
-                <option value={10}>10 / halaman</option>
-                <option value={20}>20 / halaman</option>
-                <option value={50}>50 / halaman</option>
-              </select>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={safePage <= 1}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-300 bg-white disabled:opacity-40 hover:bg-slate-50 min-h-[36px]"
-              >
-                <ChevronLeft className="w-4 h-4" />
-                <span>Sebelum</span>
-              </button>
-              <span className="px-2 font-mono tabular-nums">
-                {safePage} / {totalPages}
-              </span>
-              <button
-                type="button"
-                disabled={safePage >= totalPages}
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-300 bg-white disabled:opacity-40 hover:bg-slate-50 min-h-[36px]"
-              >
-                <span>Seterusnya</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
+          {(activeTab === 'SEMUA' || activeTab === 'PERALATAN') &&
+            renderMaintenanceGroupSection({
+              title: 'Kumpulan 2: Servis Bukan Kenderaan (Peralatan Elektrik & Kelengkapan Rumah)',
+              subtitle: 'Rekod penyelenggaraan aircond, penapis air, peralatan elektrik dan kelengkapan rumah tanpa odometer.',
+              groupRecords: nonVehicleFilteredRecords,
+              includeOdometer: false,
+              page: nonVehiclePage,
+              setPage: setNonVehiclePage,
+              modeForCreate: 'BUKAN_KENDERAAN',
+            })}
         </div>
       )}
 
@@ -1122,6 +1463,70 @@ export function MaintenancePage() {
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* Pilihan Jenis Servis: Servis Kenderaan vs Servis Bukan Kenderaan */}
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Kategori Kumpulan Servis <span className="text-red-600">*</span>
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => handleServiceModeChange('KENDERAAN')}
+                      className={`text-left p-3 rounded-xl border transition-all flex items-start gap-2.5 min-h-[56px] ${
+                        serviceMode === 'KENDERAAN'
+                          ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <Car
+                        className={`w-4 h-4 mt-0.5 shrink-0 ${
+                          serviceMode === 'KENDERAAN' ? 'text-emerald-700' : 'text-slate-400'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <div
+                          className={`text-xs font-bold ${
+                            serviceMode === 'KENDERAAN' ? 'text-emerald-900' : 'text-slate-800'
+                          }`}
+                        >
+                          Servis Kenderaan
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          Kereta &amp; motosikal · Memerlukan bacaan odometer (km)
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleServiceModeChange('BUKAN_KENDERAAN')}
+                      className={`text-left p-3 rounded-xl border transition-all flex items-start gap-2.5 min-h-[56px] ${
+                        serviceMode === 'BUKAN_KENDERAAN'
+                          ? 'border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <Wrench
+                        className={`w-4 h-4 mt-0.5 shrink-0 ${
+                          serviceMode === 'BUKAN_KENDERAAN' ? 'text-indigo-700' : 'text-slate-400'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <div
+                          className={`text-xs font-bold ${
+                            serviceMode === 'BUKAN_KENDERAAN' ? 'text-indigo-900' : 'text-slate-800'
+                          }`}
+                        >
+                          Servis Bukan Kenderaan
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          Peralatan elektrik &amp; rumah · Tanpa medan odometer
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Aset yang Diservis <span className="text-red-600">*</span>
@@ -1134,7 +1539,7 @@ export function MaintenancePage() {
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-600 min-h-[44px]"
                   >
                     <option value="">-- Pilih Aset --</option>
-                    {linkableAssets.map((a) => (
+                    {modalSelectableAssets.map((a) => (
                       <option key={a.id} value={a.id}>
                         {a.name} ({a.assetCode})
                       </option>
@@ -1188,7 +1593,7 @@ export function MaintenancePage() {
                     onChange={(e) => setServiceTypeSelect(e.target.value)}
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 min-h-[44px]"
                   >
-                    {PRESET_SERVICE_TYPES.map((t) => (
+                    {modalPresetServiceTypes.map((t) => (
                       <option key={t} value={t}>
                         {t}
                       </option>
@@ -1210,91 +1615,107 @@ export function MaintenancePage() {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Alat Ganti Ditukar (Jika ada)
+                    {isModalVehicle ? 'Alat Ganti Ditukar (Jika ada)' : 'Komponen / Alat Ganti (Jika ada)'}
                   </label>
                   <input
                     type="text"
                     maxLength={300}
                     value={partsReplaced}
                     onChange={(e) => setPartsReplaced(e.target.value)}
-                    placeholder="Contoh: Minyak enjin 4L, Penapis minyak, Palam pencucuh"
+                    placeholder={
+                      isModalVehicle
+                        ? 'Contoh: Minyak enjin 4L, Penapis minyak, Belting'
+                        : 'Contoh: Kapasitor, Penapis HEPA, Pemampat'
+                    }
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 min-h-[44px]"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Bengkel / Penyedia Servis
+                    {isModalVehicle ? 'Bengkel / Pusat Servis' : 'Juruteknik / Penyedia Servis'}
                   </label>
                   <input
                     type="text"
                     maxLength={100}
                     value={serviceProvider}
                     onChange={(e) => setServiceProvider(e.target.value)}
-                    placeholder="Contoh: Pusat Servis Perodua / Kedai Aircond"
+                    placeholder={
+                      isModalVehicle
+                        ? 'Contoh: Pusat Servis Perodua / Bengkel Motosikal'
+                        : 'Contoh: Pakar Servis Aircond / Juruteknik Elektrik'
+                    }
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 min-h-[44px]"
                   />
                 </div>
 
-                {/* Odometer & Next Service */}
+                {/* Odometer (Vehicle only) & Next Service Schedule */}
                 <div className="sm:col-span-2 p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                    {isModalVehicle ? <Gauge className="w-4 h-4 text-emerald-700" /> : <Calendar className="w-4 h-4 text-emerald-700" />}
+                    {isModalVehicle ? (
+                      <Gauge className="w-4 h-4 text-emerald-700" />
+                    ) : (
+                      <Calendar className="w-4 h-4 text-indigo-700" />
+                    )}
                     <span>
                       {isModalVehicle
                         ? 'Bacaan Odometer & Jadual Servis Kenderaan Seterusnya'
-                        : 'Jadual Penyelenggaraan Seterusnya & Odometer (Jika berkaitan)'}
+                        : 'Jadual Penyelenggaraan Berkala Seterusnya'}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Bacaan Odometer Semasa (km)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="1"
-                        value={odometer}
-                        onChange={(e) => setOdometer(e.target.value)}
-                        placeholder="Contoh: 54200"
-                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white min-h-[44px]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Odometer Servis Seterusnya (km)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="1"
-                        value={nextServiceOdometer}
-                        onChange={(e) => setNextServiceOdometer(e.target.value)}
-                        placeholder="Contoh: 64200"
-                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white min-h-[44px]"
-                      />
-                      {odometer !== '' && Number(odometer) >= 0 && (
-                        <div className="flex items-center gap-3 mt-1">
-                          <button
-                            type="button"
-                            onClick={() => setNextServiceOdometer(String(Number(odometer) + 5000))}
-                            className="text-xs text-emerald-700 hover:underline font-medium py-1"
-                          >
-                            +5,000 km
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setNextServiceOdometer(String(Number(odometer) + 10000))}
-                            className="text-xs text-emerald-700 hover:underline font-medium py-1"
-                          >
-                            +10,000 km
-                          </button>
+                    {isModalVehicle && (
+                      <>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Bacaan Odometer Semasa (km)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={odometer}
+                            onChange={(e) => setOdometer(e.target.value)}
+                            placeholder="Contoh: 54200"
+                            className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white min-h-[44px]"
+                          />
                         </div>
-                      )}
-                    </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Odometer Servis Seterusnya (km)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={nextServiceOdometer}
+                            onChange={(e) => setNextServiceOdometer(e.target.value)}
+                            placeholder="Contoh: 64200"
+                            className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white min-h-[44px]"
+                          />
+                          {odometer !== '' && Number(odometer) >= 0 && (
+                            <div className="flex items-center gap-3 mt-1">
+                              <button
+                                type="button"
+                                onClick={() => setNextServiceOdometer(String(Number(odometer) + 5000))}
+                                className="text-xs text-emerald-700 hover:underline font-medium py-1"
+                              >
+                                +5,000 km
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setNextServiceOdometer(String(Number(odometer) + 10000))}
+                                className="text-xs text-emerald-700 hover:underline font-medium py-1"
+                              >
+                                +10,000 km
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    )}
 
                     <div className="sm:col-span-2">
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -1442,6 +1863,178 @@ export function MaintenancePage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Maintenance Confirmation Modal (Admin Only) */}
+      {deleteTarget && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="maint-delete-title"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-xl">
+            <h3 id="maint-delete-title" className="font-display text-base font-bold text-slate-900">
+              Sahkan Pemadaman Rekod Servis
+            </h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Adakah anda pasti ingin memadamkan rekod servis{' '}
+              <strong className="text-slate-900">{deleteTarget.maintenanceType}</strong> (
+              <span className="font-mono">{deleteTarget.maintenanceCode}</span>)?
+            </p>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1">
+              <div>
+                <span className="text-slate-500">Aset: </span>
+                <span className="font-semibold text-slate-800">
+                  {assetMap.get(deleteTarget.assetId)?.name || 'Tidak diketahui'}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500">Tarikh &amp; Kos: </span>
+                <span className="font-mono font-semibold text-slate-800">
+                  {formatDateMY(deleteTarget.maintenanceDate)} · {formatRM(deleteTarget.cost)}
+                </span>
+              </div>
+            </div>
+            {deleteError && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                {deleteError}
+              </div>
+            )}
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="w-full sm:w-auto px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deleteSubmitting}
+                onClick={handleConfirmDelete}
+                className="w-full sm:w-auto px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm min-h-[44px]"
+              >
+                {deleteSubmitting ? 'Memadam...' : 'Ya, Padam Rekod'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Flashcard Detail Modal */}
+      {flashcardModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-bold text-slate-900">
+                  {flashcardModal === 'TOTAL_COST'
+                    ? 'Perincian Jumlah Kos Penyelenggaraan'
+                    : flashcardModal === 'TOTAL_COUNT'
+                      ? 'Perincian Semua Rekod Servis'
+                      : flashcardModal === 'VEHICLE'
+                        ? 'Perincian Servis Kenderaan & Motosikal'
+                        : 'Perincian Jadual Servis Akan Datang'}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {flashcardModal === 'TOTAL_COST'
+                    ? `Jumlah keseluruhan ${formatRM(summary.totalCost)} daripada ${summary.totalCount} rekod servis`
+                    : flashcardModal === 'TOTAL_COUNT'
+                      ? `${summary.totalCount} rekod (${summary.vehicleCount} kenderaan · ${summary.totalCount - summary.vehicleCount} peralatan/rumah)`
+                      : flashcardModal === 'VEHICLE'
+                        ? `Jumlah kos ${formatRM(summary.vehicleCost)} merangkumi ${summary.vehicleCount} rekod servis`
+                        : `${upcomingMaintRecords.length} jadual servis akan datang bermula hari ini`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFlashcardModal(null)}
+                className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 min-h-[44px] min-w-[44px] flex items-center justify-center"
+                aria-label="Tutup perincian"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5 space-y-4">
+              {(() => {
+                const listToRender =
+                  flashcardModal === 'VEHICLE'
+                    ? vehicleMaintRecords
+                    : flashcardModal === 'UPCOMING'
+                      ? upcomingMaintRecords
+                      : flashcardModal === 'TOTAL_COST'
+                        ? [...records].sort((a, b) => (b.cost || 0) - (a.cost || 0))
+                        : records;
+
+                if (listToRender.length === 0) {
+                  return (
+                    <div className="py-8 text-center text-xs text-slate-500">
+                      Tiada rekod ditemui dalam kategori ini.
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                    {listToRender.map((r) => {
+                      const asset = assetMap.get(r.assetId);
+                      return (
+                        <div key={r.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white hover:bg-slate-50">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="text-xs font-semibold text-slate-900">
+                              {asset ? (
+                                <Link
+                                  to={`/aset/${asset.id}`}
+                                  onClick={() => setFlashcardModal(null)}
+                                  className="text-emerald-700 hover:underline"
+                                >
+                                  {asset.name}
+                                </Link>
+                              ) : (
+                                'Aset tidak diketahui'
+                              )}
+                              {asset?.categoryName ? (
+                                <span className="text-slate-600 font-medium"> · {asset.categoryName}</span>
+                              ) : null}
+                            </div>
+                            <div className="text-xs text-slate-700">
+                              {r.maintenanceType}
+                              {r.serviceProvider ? ` · ${r.serviceProvider}` : ''}
+                            </div>
+                            <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                              Tarikh servis: {formatDateMY(r.maintenanceDate)} · {r.maintenanceCode}
+                              {r.nextServiceDate ? ` · Seterusnya: ${formatDateMY(r.nextServiceDate)}` : ''}
+                              {r.odometer !== undefined ? ` · ${r.odometer.toLocaleString('en-MY')} km` : ''}
+                            </div>
+                          </div>
+                          <div className="font-mono text-xs font-bold text-slate-900 shrink-0 tabular-nums">
+                            {formatRM(r.cost)}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setFlashcardModal(null)}
+                className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold min-h-[44px]"
+              >
+                Tutup
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -455,7 +455,7 @@ export function UsagePage() {
   };
 
   const handleExportUsage = () => {
-    if (!family) return;
+    if (!family || !isAdmin) return;
     const hasCustomFilter = Boolean(
       activeTab !== 'SEMUA' || searchTerm.trim() || assetFilter !== 'SEMUA' || startDate || endDate
     );
@@ -470,7 +470,7 @@ export function UsagePage() {
   const handleImportUsageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !family || !profile) return;
+    if (!file || !family || !profile || !isAdmin) return;
 
     setImportingExcel(true);
     setFeedback(null);
@@ -508,32 +508,36 @@ export function UsagePage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleExportUsage}
-            disabled={loading}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
-          >
-            <Download className="w-4 h-4 text-emerald-700" />
-            <span>Muat Turun</span>
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.xls,.csv"
-            onChange={handleImportUsageFile}
-            className="hidden"
-            aria-label="Muat naik fail Excel penggunaan"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={importingExcel}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
-          >
-            <Upload className={`w-4 h-4 text-indigo-700 ${importingExcel ? 'animate-pulse' : ''}`} />
-            <span>{importingExcel ? 'Memuat naik...' : 'Muat Naik'}</span>
-          </button>
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportUsage}
+                disabled={loading}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+              >
+                <Download className="w-4 h-4 text-emerald-700" />
+                <span>Muat Turun</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleImportUsageFile}
+                className="hidden"
+                aria-label="Muat naik fail Excel penggunaan"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={importingExcel}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+              >
+                <Upload className={`w-4 h-4 text-indigo-700 ${importingExcel ? 'animate-pulse' : ''}`} />
+                <span>{importingExcel ? 'Memuat naik...' : 'Muat Naik'}</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
             disabled={linkableAssets.length === 0}
@@ -900,10 +904,11 @@ export function UsagePage() {
                           <button
                             type="button"
                             onClick={() => openEditModal(l)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-medium min-h-[36px]"
+                            className="inline-flex items-center justify-center px-2.5 py-1.5 rounded-md border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-medium min-h-[36px]"
+                            aria-label="Sunting rekod penggunaan"
+                            title="Sunting"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
-                            <span>Sunting</span>
                           </button>
                         ) : (
                           <span className="text-[11px] text-slate-400">Lihat sahaja</span>
@@ -975,10 +980,11 @@ export function UsagePage() {
                       <button
                         type="button"
                         onClick={() => openEditModal(l)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                        className="inline-flex items-center justify-center p-2.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                        aria-label="Sunting rekod penggunaan"
+                        title="Sunting"
                       >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>Sunting</span>
+                        <Edit3 className="w-4 h-4" />
                       </button>
                     </div>
                   )}

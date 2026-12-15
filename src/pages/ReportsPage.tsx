@@ -475,7 +475,7 @@ export function ReportsPage() {
   }, [availableYears, purchases, maintenance, usageLogs, annualSort]);
 
   const handleExportFullExcel = () => {
-    if (!family) return;
+    if (!family || !isAdmin) return;
     exportFullFamilyWorkbook({
       familyName: family.name,
       periodLabel: dateBounds.label,
@@ -489,7 +489,13 @@ export function ReportsPage() {
     });
   };
 
+  const handlePrintReport = () => {
+    if (!isAdmin) return;
+    window.print();
+  };
+
   const handleExportActiveTabExcel = () => {
+    if (!isAdmin) return;
     if (activeTab === 'RINGKASAN') {
       exportSingleSheetWorkbook({
         sheetName: `Ringkasan_${summaryYear}`,
@@ -604,7 +610,7 @@ export function ReportsPage() {
             <>
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={handlePrintReport}
                 className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold min-h-[44px]"
               >
                 <Printer className="w-4 h-4" />

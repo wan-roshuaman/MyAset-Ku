@@ -57,6 +57,7 @@ const DEFAULT_REMINDER_TITLES = [
 ];
 
 type ReminderGroupTab = 'AKTIF_BERKUMPUL' | 'TERTUNGGAK' | 'HARI_INI' | 'AKAN_DATANG' | 'SELESAI_DITUNDA';
+type ReminderFlashcardKey = 'OVERDUE' | 'TODAY' | 'UPCOMING' | 'ALERTS';
 
 function addDaysISO(baseIso: string, days: number): string {
   const d = baseIso ? new Date(baseIso) : new Date();
@@ -119,6 +120,7 @@ export function RemindersPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingReminder, setEditingReminder] = useState<Reminder | null>(null);
+  const [flashcardModal, setFlashcardModal] = useState<ReminderFlashcardKey | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [feedback, setFeedback] = useState<{
@@ -418,7 +420,7 @@ export function RemindersPage() {
   };
 
   const handleExportReminders = () => {
-    if (!family) return;
+    if (!family || !isAdmin) return;
     exportRemindersWorkbook(reminders, assets, family.name);
     setFeedback({
       type: 'success',
@@ -429,7 +431,7 @@ export function RemindersPage() {
   const handleImportRemindersFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !family || !profile) return;
+    if (!file || !family || !profile || !isAdmin) return;
 
     setImportingExcel(true);
     setFeedback(null);
@@ -550,10 +552,11 @@ export function RemindersPage() {
                       <button
                         type="button"
                         onClick={() => openEditModal(r)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-medium min-h-[44px]"
+                        className="inline-flex items-center justify-center p-2.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 min-h-[44px]"
+                        aria-label={`Sunting ${r.title}`}
+                        title="Sunting"
                       >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>Sunting</span>
+                        <Edit3 className="w-4 h-4" />
                       </button>
                     )}
                   </div>
@@ -580,32 +583,36 @@ export function RemindersPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleExportReminders}
-            disabled={loading}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
-          >
-            <Download className="w-4 h-4 text-emerald-700" />
-            <span>Muat Turun</span>
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.xls,.csv"
-            onChange={handleImportRemindersFile}
-            className="hidden"
-            aria-label="Muat naik fail Excel peringatan"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={importingExcel}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
-          >
-            <Upload className={`w-4 h-4 text-indigo-700 ${importingExcel ? 'animate-pulse' : ''}`} />
-            <span>{importingExcel ? 'Memuat naik...' : 'Muat Naik'}</span>
-          </button>
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportReminders}
+                disabled={loading}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+              >
+                <Download className="w-4 h-4 text-emerald-700" />
+                <span>Muat Turun</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleImportRemindersFile}
+                className="hidden"
+                aria-label="Muat naik fail Excel peringatan"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={importingExcel}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+              >
+                <Upload className={`w-4 h-4 text-indigo-700 ${importingExcel ? 'animate-pulse' : ''}`} />
+                <span>{importingExcel ? 'Memuat naik...' : 'Muat Naik'}</span>
+              </button>
+            </>
+          )}
           {unsavedAlerts.length > 0 && (
             <button
               type="button"
@@ -647,35 +654,53 @@ export function RemindersPage() {
       )}
 
       {/* KPI Cards */}
-      {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-gradient-to-br from-rose-600 to-pink-700 text-white rounded-2xl p-4 shadow-sm">
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('OVERDUE')}
+          className="text-left bg-gradient-to-br from-rose-600 to-pink-700 text-white rounded-2xl p-4 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between"
+        >
           <div className="text-xs font-semibold text-rose-100">Peringatan Tertunggak</div>
           <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
             {categorized.overdue.length}
           </div>
-        </div>
-        <div className="bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-[11px] text-rose-100/90 mt-2">Klik untuk perincian →</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('TODAY')}
+          className="text-left bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl p-4 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between"
+        >
           <div className="text-xs font-semibold text-amber-100">Perlu Tindakan Hari Ini</div>
           <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
             {categorized.today.length}
           </div>
-        </div>
-        <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-[11px] text-amber-100/90 mt-2">Klik untuk perincian →</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('UPCOMING')}
+          className="text-left bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between"
+        >
           <div className="text-xs font-semibold text-emerald-100">Peringatan Akan Datang</div>
           <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
             {categorized.upcoming.length}
           </div>
-        </div>
-        <div className="bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-4 shadow-sm">
+          <div className="text-[11px] text-emerald-100/90 mt-2">Klik untuk perincian →</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('ALERTS')}
+          className="text-left bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-4 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between"
+        >
           <div className="text-xs font-semibold text-purple-100">Amaran Servis &amp; Waranti</div>
           <div className="font-mono text-2xl font-bold text-white mt-1 tabular-nums">
             {detectedAlerts.length}
           </div>
-          <div className="text-[11px] text-purple-100/90 mt-0.5 tabular-nums">
-            Servis ≤ {settings?.serviceAlertDays ?? 14}h · Waranti ≤ {settings?.warrantyAlertDays ?? 30}h
+          <div className="text-[11px] text-purple-100/90 mt-2 tabular-nums">
+            Servis ≤ {settings?.serviceAlertDays ?? 14}h · Waranti ≤ {settings?.warrantyAlertDays ?? 30}h · Perincian →
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Live Automated Alerts Panel */}
@@ -1052,6 +1077,191 @@ export function RemindersPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Modal Perincian Flashcard */}
+      {flashcardModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-bold text-slate-900">
+                  {flashcardModal === 'OVERDUE' && `Perincian Peringatan Tertunggak (${categorized.overdue.length})`}
+                  {flashcardModal === 'TODAY' && `Perincian Perlu Tindakan Hari Ini (${categorized.today.length})`}
+                  {flashcardModal === 'UPCOMING' && `Perincian Peringatan Akan Datang (${categorized.upcoming.length})`}
+                  {flashcardModal === 'ALERTS' && `Perincian Amaran Servis & Waranti (${detectedAlerts.length})`}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {flashcardModal === 'ALERTS'
+                    ? `Mengesan jadual servis dalam ${settings?.serviceAlertDays ?? 14} hari dan tamat waranti dalam ${settings?.warrantyAlertDays ?? 30} hari.`
+                    : 'Anda boleh mengemaskini status atau membuka aset berkaitan secara terus.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFlashcardModal(null)}
+                className="p-2 text-slate-400 hover:text-slate-700 rounded-lg"
+                aria-label="Tutup perincian"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5 space-y-3">
+              {flashcardModal === 'ALERTS' ? (
+                detectedAlerts.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-500">
+                    Tiada amaran servis atau waranti dikesan buat masa ini.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                    {detectedAlerts.map((alert) => (
+                      <div key={alert.dedupeKey} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-x-2">
+                            <Link
+                              to={`/aset/${alert.assetId}`}
+                              onClick={() => setFlashcardModal(null)}
+                              className="text-xs font-bold text-slate-900 hover:text-emerald-700 hover:underline"
+                            >
+                              {alert.title}
+                            </Link>
+                            <span
+                              className={`text-[11px] font-semibold ${
+                                alert.severity === 'TERTUNGGAK' ? 'text-red-700' : 'text-amber-700'
+                              }`}
+                            >
+                              · {alert.severity === 'TERTUNGGAK' ? 'Tertunggak / Tamat' : 'Hampir Tiba'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600">{alert.description}</p>
+                          <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                            Tarikh Sasaran: {formatDateMY(alert.dueDate)} · Sumber: {alert.source}
+                          </div>
+                        </div>
+                        <div className="shrink-0">
+                          {alert.alreadySaved ? (
+                            <span className="text-xs font-medium text-emerald-700">Sudah disimpan</span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busyId === alert.dedupeKey}
+                              onClick={() => handleSaveSingleAlert(alert)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-600 text-emerald-700 hover:bg-emerald-50 text-xs font-semibold min-h-[38px]"
+                            >
+                              <Bell className="w-3.5 h-3.5" />
+                              <span>Simpan</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : (() => {
+                const list =
+                  flashcardModal === 'OVERDUE'
+                    ? categorized.overdue
+                    : flashcardModal === 'TODAY'
+                      ? categorized.today
+                      : categorized.upcoming;
+                if (list.length === 0) {
+                  return (
+                    <div className="py-8 text-center text-xs text-slate-500">
+                      Tiada rekod peringatan dalam kategori ini.
+                    </div>
+                  );
+                }
+                return (
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                    {list.map((r) => {
+                      const linkedAsset = r.assetId ? assetMap.get(r.assetId) : undefined;
+                      const isBusy = busyId === r.id;
+                      return (
+                        <div key={r.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-x-2">
+                              <span className="text-xs font-bold text-slate-900">{r.title}</span>
+                              <span className={`text-[11px] ${priorityColorClass(r.priority)}`}>
+                                · {priorityLabel(r.priority)}
+                              </span>
+                            </div>
+                            {r.description && <p className="text-xs text-slate-600">{r.description}</p>}
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                              <span className="font-mono font-medium text-slate-700 tabular-nums">
+                                Tarikh Akhir: {formatDateMY(r.dueDate)}
+                              </span>
+                              {linkedAsset && (
+                                <Link
+                                  to={`/aset/${linkedAsset.id}`}
+                                  onClick={() => setFlashcardModal(null)}
+                                  className="text-emerald-700 hover:underline font-medium"
+                                >
+                                  Aset: {linkedAsset.name}
+                                </Link>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {r.status !== 'SELESAI' && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleQuickComplete(r)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold min-h-[36px]"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>Selesai</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleQuickPostpone(r)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-medium min-h-[36px]"
+                                >
+                                  <Clock className="w-3.5 h-3.5" />
+                                  <span>+7 Hari</span>
+                                </button>
+                              </>
+                            )}
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFlashcardModal(null);
+                                  openEditModal(r);
+                                }}
+                                className="inline-flex items-center justify-center px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 min-h-[36px]"
+                                aria-label={`Sunting ${r.title}`}
+                                title="Sunting"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setFlashcardModal(null)}
+                className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold min-h-[40px]"
+              >
+                Tutup
+              </button>
+            </div>
           </div>
         </div>
       )}

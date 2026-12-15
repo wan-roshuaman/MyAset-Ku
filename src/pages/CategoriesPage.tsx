@@ -224,7 +224,7 @@ export function CategoriesPage() {
   };
 
   const handleExportCategories = () => {
-    if (!family) return;
+    if (!family || !isAdmin) return;
     exportCategoriesWorkbook(categories, family.name);
     setFeedback({
       type: 'success',
@@ -268,18 +268,17 @@ export function CategoriesPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleExportCategories}
-            disabled={loading}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold transition-colors whitespace-nowrap min-h-[44px]"
-          >
-            <Download className="w-4 h-4 text-emerald-700" />
-            <span>Muat Turun</span>
-          </button>
-
           {isAdmin && (
             <>
+              <button
+                type="button"
+                onClick={handleExportCategories}
+                disabled={loading}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold transition-colors whitespace-nowrap min-h-[44px]"
+              >
+                <Download className="w-4 h-4 text-emerald-700" />
+                <span>Muat Turun</span>
+              </button>
               <input
                 ref={fileInputRef}
                 type="file"

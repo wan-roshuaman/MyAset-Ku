@@ -90,6 +90,7 @@ export function SettingsPage() {
   const [logPageSize, setLogPageSize] = useState(15);
 
   const isSuperAdmin = profile?.role === 'SUPER_ADMIN';
+  const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'FAMILY_ADMIN';
 
   useEffect(() => {
     if (family) {
@@ -280,6 +281,7 @@ export function SettingsPage() {
   };
 
   const handleExportAuditLogs = () => {
+    if (!isSuperAdmin) return;
     exportSingleSheetWorkbook({
       sheetName: 'Log_Audit_Sistem',
       fileNamePrefix: 'Log_Audit_MyAsetKu',
@@ -296,7 +298,7 @@ export function SettingsPage() {
   };
 
   const handleBulkExportAllModules = () => {
-    if (!family) return;
+    if (!family || !isAdmin) return;
     exportAllModulesWorkbook({
       familyName: family.name,
       categories,
@@ -322,7 +324,7 @@ export function SettingsPage() {
   const handleBulkImportAllModules = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !family || !profile) return;
+    if (!file || !family || !profile || !isAdmin) return;
 
     setBulkImporting(true);
     setMessage(null);
@@ -653,77 +655,79 @@ export function SettingsPage() {
             </button>
           </form>
 
-          {/* Muat Turun & Muat Naik Pukal Semua Modul */}
-          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-3 border-b border-slate-100">
-              <div className="flex items-start gap-2.5">
-                <Database className="w-5 h-5 text-emerald-700 mt-0.5 shrink-0" />
-                <div>
-                  <h3 className="font-display text-sm font-bold text-slate-900">
-                    Muat Turun &amp; Muat Naik Data Pukal (Semua 6 Modul)
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Eksport atau import sekali gus untuk Kategori Aset, Pengurusan Aset, Rekod Pembelian, Servis &amp; Penyelenggaraan, Rekod Penggunaan dan Peringatan dalam satu fail Excel (.xlsx).
-                  </p>
+          {/* Muat Turun & Muat Naik Pukal Semua Modul (Admin Sahaja) */}
+          {isAdmin && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-3 border-b border-slate-100">
+                <div className="flex items-start gap-2.5">
+                  <Database className="w-5 h-5 text-emerald-700 mt-0.5 shrink-0" />
+                  <div>
+                    <h3 className="font-display text-sm font-bold text-slate-900">
+                      Muat Turun &amp; Muat Naik Data Pukal (Semua 6 Modul)
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Eksport atau import sekali gus untuk Kategori Aset, Pengurusan Aset, Rekod Pembelian, Servis &amp; Penyelenggaraan, Rekod Penggunaan dan Peringatan dalam satu fail Excel (.xlsx).
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleBulkExportAllModules}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap min-h-[44px]"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Muat Turun Semua Modul (.xlsx)</span>
+                  </button>
+                  <input
+                    ref={bulkFileInputRef}
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    onChange={handleBulkImportAllModules}
+                    className="hidden"
+                    aria-label="Muat naik fail Excel pukal semua modul"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => bulkFileInputRef.current?.click()}
+                    disabled={bulkImporting}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap min-h-[44px]"
+                  >
+                    <Upload className={`w-4 h-4 ${bulkImporting ? 'animate-pulse' : ''}`} />
+                    <span>{bulkImporting ? 'Memuat naik...' : 'Muat Naik Semua Modul (.xlsx)'}</span>
+                  </button>
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto shrink-0">
-                <button
-                  type="button"
-                  onClick={handleBulkExportAllModules}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap min-h-[44px]"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Muat Turun Semua Modul (.xlsx)</span>
-                </button>
-                <input
-                  ref={bulkFileInputRef}
-                  type="file"
-                  accept=".xlsx,.xls,.csv"
-                  onChange={handleBulkImportAllModules}
-                  className="hidden"
-                  aria-label="Muat naik fail Excel pukal semua modul"
-                />
-                <button
-                  type="button"
-                  onClick={() => bulkFileInputRef.current?.click()}
-                  disabled={bulkImporting}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap min-h-[44px]"
-                >
-                  <Upload className={`w-4 h-4 ${bulkImporting ? 'animate-pulse' : ''}`} />
-                  <span>{bulkImporting ? 'Memuat naik...' : 'Muat Naik Semua Modul (.xlsx)'}</span>
-                </button>
-              </div>
+              <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <dt className="text-slate-500 truncate">Kategori</dt>
+                  <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{categories.length}</dd>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <dt className="text-slate-500 truncate">Pengurusan Aset</dt>
+                  <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{assets.length}</dd>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <dt className="text-slate-500 truncate">Rekod Pembelian</dt>
+                  <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{purchases.length}</dd>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <dt className="text-slate-500 truncate">Servis &amp; Selenggara</dt>
+                  <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{maintenance.length}</dd>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <dt className="text-slate-500 truncate">Rekod Penggunaan</dt>
+                  <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{usageLogs.length}</dd>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <dt className="text-slate-500 truncate">Peringatan</dt>
+                  <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{reminders.length}</dd>
+                </div>
+              </dl>
             </div>
-
-            <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                <dt className="text-slate-500 truncate">Kategori</dt>
-                <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{categories.length}</dd>
-              </div>
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                <dt className="text-slate-500 truncate">Pengurusan Aset</dt>
-                <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{assets.length}</dd>
-              </div>
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                <dt className="text-slate-500 truncate">Rekod Pembelian</dt>
-                <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{purchases.length}</dd>
-              </div>
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                <dt className="text-slate-500 truncate">Servis &amp; Selenggara</dt>
-                <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{maintenance.length}</dd>
-              </div>
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                <dt className="text-slate-500 truncate">Rekod Penggunaan</dt>
-                <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{usageLogs.length}</dd>
-              </div>
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                <dt className="text-slate-500 truncate">Peringatan</dt>
-                <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{reminders.length}</dd>
-              </div>
-            </dl>
-          </div>
+          )}
 
           {/* Ringkasan Konfigurasi Keselamatan & Infrastruktur */}
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">

@@ -17,8 +17,17 @@ import { db, storage } from '../lib/firebase';
 import { collection, addDoc, serverTimestamp, doc, setDoc } from 'firebase/firestore';
 import { ref, uploadString, getDownloadURL } from 'firebase/storage';
 import { formatDateMY, formatRM, toISODate } from '../utils/formatters';
-import { subscribeCategories } from '../services/firestoreService';
-import type { Asset, Category, MaintenanceRecord, Purchase, UsageLog } from '../types';
+import {
+  PAYMENT_METHOD_OPTIONS,
+  suggestCategoryAndSubcategory,
+  suggestSubcategoryForCategory,
+} from '../utils/purchaseClassifier';
+import {
+  subscribeCategories,
+  subscribeFamilyUsers,
+  syncFamilyMemberUserIds,
+} from '../services/firestoreService';
+import type { Category, UserProfile } from '../types';
 
 const OFFICIAL_CATEGORIES = [
   'Alatan Elektrik',
@@ -71,6 +80,8 @@ export function ReceiptCenterPage() {
   const [storeName, setStoreName] = useState('');
   const [receiptNumber, setReceiptNumber] = useState('');
   const [purchaseDate, setPurchaseDate] = useState(toISODate(new Date()));
+  const [paymentMethod, setPaymentMethod] = useState<string>('Pemindahan Bank / FPX');
+  const [paidByUserId, setPaidByUserId] = useState<string>(profile?.userId || '');
   const [subtotal, setSubtotal] = useState<number>(0);
   const [tax, setTax] = useState<number>(0);
   const [discount, setDiscount] = useState<number>(0);
@@ -79,15 +90,55 @@ export function ReceiptCenterPage() {
   const [notes, setNotes] = useState('');
   const [registerAsAsset, setRegisterAsAsset] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [familyUsers, setFamilyUsers] = useState<UserProfile[]>([]);
   const [expandedItemRows, setExpandedItemRows] = useState<Record<number, boolean>>({});
+  const [customSubcategoryRows, setCustomSubcategoryRows] = useState<Record<number, boolean>>({});
+
+  const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'FAMILY_ADMIN';
+
+  useEffect(() => {
+    if (profile?.userId && !paidByUserId) {
+      setPaidByUserId(profile.userId);
+    }
+  }, [profile?.userId, paidByUserId]);
 
   useEffect(() => {
     if (!family || !profile) return;
-    const unsub = subscribeCategories(family.id, profile.uid, setCategories);
-    return () => unsub();
-  }, [family, profile]);
+    const unsubCats = subscribeCategories(family.id, profile.uid, setCategories);
+    let unsubUsers: (() => void) | undefined;
+    if (isAdmin) {
+      unsubUsers = subscribeFamilyUsers(family.id, profile.uid, (users) => {
+        setFamilyUsers(users);
+        syncFamilyMemberUserIds(family, users);
+      });
+    }
+    return () => {
+      unsubCats();
+      if (unsubUsers) unsubUsers();
+    };
+  }, [family, profile, isAdmin]);
 
-  const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'FAMILY_ADMIN';
+  const payerOptions = React.useMemo(() => {
+    const map = new Map<string, string>();
+    if (familyUsers.length > 0) {
+      familyUsers
+        .filter((u) => u.status === 'AKTIF')
+        .forEach((u) => {
+          map.set(u.userId, `${u.userId} — ${u.displayName}`);
+        });
+    } else {
+      (family?.memberUserIds || []).forEach((uid) => {
+        if (uid && uid.trim()) map.set(uid.trim(), uid.trim());
+      });
+    }
+    if (profile?.userId && !map.has(profile.userId)) {
+      map.set(profile.userId, `${profile.userId} — ${profile.displayName}`);
+    }
+    return Array.from(map.entries())
+      .map(([userId, label]) => ({ userId, label }))
+      .sort((a, b) => a.userId.localeCompare(b.userId, 'ms'));
+  }, [familyUsers, family?.memberUserIds, profile?.userId, profile?.displayName]);
+
   const availableCategories = React.useMemo(() => {
     const names = new Set<string>(OFFICIAL_CATEGORIES);
     categories.forEach((c) => {
@@ -97,6 +148,17 @@ export function ReceiptCenterPage() {
     });
     return Array.from(names);
   }, [categories]);
+
+  const getSubcategoryOptionsForRow = (categoryName: string, currentSub?: string): string[] => {
+    const matchedCat = categories.find(
+      (c) => c.name.trim().toLowerCase() === categoryName.trim().toLowerCase()
+    );
+    const list = new Set<string>(matchedCat?.subcategories || ['Am', 'Lain-lain']);
+    if (currentSub && currentSub.trim()) {
+      list.add(currentSub.trim());
+    }
+    return Array.from(list);
+  };
 
   const parseAndVerifyDate = (rawDate: string): { isoDate: string; notice?: string } => {
     if (!rawDate) return { isoDate: toISODate(new Date()) };
@@ -313,20 +375,41 @@ export function ReceiptCenterPage() {
       }
       setStoreName(data.storeName || 'Kedai / Pembekal Am');
       setReceiptNumber(data.receiptNumber || '');
+      setPaymentMethod(
+        data.paymentMethod && PAYMENT_METHOD_OPTIONS.includes(data.paymentMethod)
+          ? data.paymentMethod
+          : 'Pemindahan Bank / FPX'
+      );
+      setPaidByUserId(profile?.userId || '');
       setSubtotal(Number(data.subtotal || 0));
       setTax(Number(data.tax || 0));
       setDiscount(Number(data.discount || 0));
       setGrandTotal(Number(data.grandTotal || 0));
+      setCustomSubcategoryRows({});
       setItems(
-        (data.items || []).map((i: any) => ({
-          name: i.name || 'Barang Resit',
-          quantity: Number(i.quantity || 1),
-          unitPrice: Number(i.unitPrice || 0),
-          totalPrice: Number(i.totalPrice || (i.quantity || 1) * (i.unitPrice || 0)),
-          category: availableCategories.includes(i.category) ? i.category : 'Lain-lain',
-          subcategory: i.subcategory || 'Am',
-          confidence: Number(i.confidence || 0.9),
-        }))
+        (data.items || []).map((i: any) => {
+          const itemNameVal = i.name || 'Barang Resit';
+          const aiCatValid = availableCategories.includes(i.category) ? i.category : '';
+          const suggestion = suggestCategoryAndSubcategory(itemNameVal, categories);
+          const resolvedCategory = aiCatValid || suggestion.categoryName || 'Lain-lain';
+          const catObj = categories.find(
+            (c) => c.name.trim().toLowerCase() === resolvedCategory.trim().toLowerCase()
+          );
+          const rawSub = (i.subcategory || '').trim();
+          const resolvedSub =
+            rawSub && rawSub.toLowerCase() !== 'am'
+              ? rawSub
+              : suggestSubcategoryForCategory(itemNameVal, catObj);
+          return {
+            name: itemNameVal,
+            quantity: Number(i.quantity || 1),
+            unitPrice: Number(i.unitPrice || 0),
+            totalPrice: Number(i.totalPrice || (i.quantity || 1) * (i.unitPrice || 0)),
+            category: resolvedCategory,
+            subcategory: resolvedSub || 'Am',
+            confidence: Number(i.confidence || 0.9),
+          };
+        })
       );
       setProcessingStatus('review_required');
       if (cameraActive) stopCamera();
@@ -343,10 +426,13 @@ export function ReceiptCenterPage() {
     setStoreName('');
     setReceiptNumber('');
     setPurchaseDate(toISODate(new Date()));
+    setPaymentMethod('Pemindahan Bank / FPX');
+    setPaidByUserId(profile?.userId || '');
     setSubtotal(0);
     setTax(0);
     setDiscount(0);
     setGrandTotal(0);
+    setCustomSubcategoryRows({});
     setItems([
       {
         name: 'Item Baharu',
@@ -354,7 +440,7 @@ export function ReceiptCenterPage() {
         unitPrice: 0,
         totalPrice: 0,
         category: 'Barangan Dapur',
-        subcategory: 'Am',
+        subcategory: 'Lain-lain',
         confidence: 1.0,
       },
     ]);
@@ -376,6 +462,13 @@ export function ReceiptCenterPage() {
       if (field === 'quantity' || field === 'unitPrice') {
         item.totalPrice = Number((item.quantity * item.unitPrice).toFixed(2));
       }
+      if (field === 'category') {
+        const matchedCat = categories.find(
+          (c) => c.name.trim().toLowerCase() === String(value || '').trim().toLowerCase()
+        );
+        item.subcategory = suggestSubcategoryForCategory(item.name, matchedCat);
+        setCustomSubcategoryRows((rows) => ({ ...rows, [index]: false }));
+      }
       next[index] = item;
       return next;
     });
@@ -390,7 +483,7 @@ export function ReceiptCenterPage() {
         unitPrice: 0,
         totalPrice: 0,
         category: 'Barangan Dapur',
-        subcategory: 'Am',
+        subcategory: 'Lain-lain',
         confidence: 1.0,
       },
     ]);
@@ -433,6 +526,9 @@ export function ReceiptCenterPage() {
         console.warn('Firebase Storage upload bypassed:', storageErr);
       }
 
+      const resolvedPayerId = paidByUserId.trim() || profile.userId;
+      const resolvedPaymentMethod = paymentMethod.trim() || 'Pemindahan Bank / FPX';
+
       // 1. Save Receipt Header to Firestore
       const receiptData: any = {
         familyId: family.id,
@@ -443,6 +539,8 @@ export function ReceiptCenterPage() {
         tax,
         discount,
         grandTotal,
+        paymentMethod: resolvedPaymentMethod,
+        paidByUserId: resolvedPayerId,
         status: 'approved',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -493,13 +591,17 @@ export function ReceiptCenterPage() {
           unitPrice: item.unitPrice,
           totalPrice: item.totalPrice,
           supplier: storeName.trim(),
-          paymentMethod: 'Tunai / Kad',
+          paymentMethod: resolvedPaymentMethod,
+          paidByUserId: resolvedPayerId,
           notes: `Sumber: Resit Pintar (${storeName.trim()})`,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
           createdBy: profile.uid,
         };
         if (categoryId) purchaseData.categoryId = categoryId;
+        if (item.subcategory && item.subcategory.trim()) {
+          purchaseData.subcategory = item.subcategory.trim().slice(0, 60);
+        }
         if (receiptNumber.trim()) purchaseData.receiptNumber = receiptNumber.trim();
         if (receiptImageUrl) purchaseData.receiptUrl = receiptImageUrl;
 
@@ -807,7 +909,7 @@ export function ReceiptCenterPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Kedai / Pembekal *</label>
               <input
@@ -838,6 +940,34 @@ export function ReceiptCenterPage() {
                 placeholder="cth: INV-98231"
                 className="w-full px-3 py-2 text-sm sm:text-xs border border-slate-300 rounded-lg font-mono min-h-[44px]"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Kaedah Bayaran</label>
+              <select
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value)}
+                className="w-full px-3 py-2 text-sm sm:text-xs border border-slate-300 rounded-lg bg-white min-h-[44px]"
+              >
+                {PAYMENT_METHOD_OPTIONS.map((pm) => (
+                  <option key={pm} value={pm}>
+                    {pm}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Dibayar Oleh (ID Pengguna)</label>
+              <select
+                value={paidByUserId}
+                onChange={(e) => setPaidByUserId(e.target.value)}
+                className="w-full px-3 py-2 text-sm sm:text-xs border border-slate-300 rounded-lg bg-white min-h-[44px]"
+              >
+                {payerOptions.map((opt) => (
+                  <option key={opt.userId} value={opt.userId}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -953,21 +1083,70 @@ export function ReceiptCenterPage() {
                       </div>
                     </div>
 
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Kategori Rasmi
-                      </label>
-                      <select
-                        value={it.category}
-                        onChange={(e) => handleItemChange(idx, 'category', e.target.value)}
-                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white min-h-[44px]"
-                      >
-                        {availableCategories.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        ))}
-                      </select>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Kategori Rasmi
+                        </label>
+                        <select
+                          value={it.category}
+                          onChange={(e) => handleItemChange(idx, 'category', e.target.value)}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white min-h-[44px]"
+                        >
+                          {availableCategories.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Subkategori
+                        </label>
+                        {(() => {
+                          const subOptions = getSubcategoryOptionsForRow(it.category, it.subcategory);
+                          const isCustom = Boolean(customSubcategoryRows[idx]) || !subOptions.includes(it.subcategory);
+                          return (
+                            <>
+                              <select
+                                value={isCustom ? '__CUSTOM__' : it.subcategory}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  if (val === '__CUSTOM__') {
+                                    setCustomSubcategoryRows((prev) => ({ ...prev, [idx]: true }));
+                                    if (subOptions.includes(it.subcategory)) {
+                                      handleItemChange(idx, 'subcategory', '');
+                                    }
+                                  } else {
+                                    setCustomSubcategoryRows((prev) => ({ ...prev, [idx]: false }));
+                                    handleItemChange(idx, 'subcategory', val);
+                                  }
+                                }}
+                                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white min-h-[44px]"
+                              >
+                                {subOptions.map((sub) => (
+                                  <option key={sub} value={sub}>
+                                    {sub}
+                                  </option>
+                                ))}
+                                <option value="__CUSTOM__">Taip Subkategori Tersuai...</option>
+                              </select>
+                              {isCustom && (
+                                <input
+                                  type="text"
+                                  maxLength={60}
+                                  value={it.subcategory}
+                                  onChange={(e) => handleItemChange(idx, 'subcategory', e.target.value)}
+                                  placeholder="Masukkan subkategori..."
+                                  className="w-full mt-2 px-3 py-2 border border-slate-300 bg-white rounded-lg text-sm min-h-[44px]"
+                                />
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
                     </div>
 
                     <div className="flex items-center justify-between pt-2 border-t border-slate-200/80 text-xs">
@@ -986,79 +1165,119 @@ export function ReceiptCenterPage() {
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
-                    <th className="py-2.5 px-3 min-w-[240px]">Nama Barang (Boleh Ubah Saiz)</th>
-                    <th className="py-2.5 px-3 text-right w-24">Kuantiti</th>
+                    <th className="py-2.5 px-3 min-w-[220px]">Nama Barang (Boleh Ubah Saiz)</th>
+                    <th className="py-2.5 px-3 text-right w-20">Kuantiti</th>
                     <th className="py-2.5 px-3 text-right w-28">Harga Seunit (RM)</th>
                     <th className="py-2.5 px-3 text-right w-28">Jumlah (RM)</th>
-                    <th className="py-2.5 px-3 min-w-[180px]">Kategori Rasmi</th>
+                    <th className="py-2.5 px-3 min-w-[170px]">Kategori Rasmi</th>
+                    <th className="py-2.5 px-3 min-w-[170px]">Subkategori</th>
                     <th className="py-2.5 px-3 text-center w-16">Tindakan</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {items.map((it, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50/70 align-top">
-                      <td className="py-2.5 px-3">
-                        <textarea
-                          rows={2}
-                          value={it.name}
-                          onChange={(e) => handleItemChange(idx, 'name', e.target.value)}
-                          className="w-full min-w-[220px] min-h-[44px] px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-medium text-slate-900 resize focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                        />
-                      </td>
-                      <td className="py-2.5 px-3 text-right">
-                        <input
-                          type="number"
-                          min="1"
-                          step="1"
-                          value={it.quantity}
-                          onFocus={(e) => e.target.select()}
-                          onChange={(e) =>
-                            handleItemChange(idx, 'quantity', Math.max(0, Number(e.target.value) || 0))
-                          }
-                          className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-xs font-mono text-right min-h-[38px]"
-                        />
-                      </td>
-                      <td className="py-2.5 px-3 text-right">
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          value={it.unitPrice}
-                          onFocus={(e) => e.target.select()}
-                          onChange={(e) =>
-                            handleItemChange(idx, 'unitPrice', Math.max(0, Number(e.target.value) || 0))
-                          }
-                          className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-xs font-mono text-right min-h-[38px]"
-                        />
-                      </td>
-                      <td className="py-3.5 px-3 text-right font-mono font-bold text-slate-900 tabular-nums whitespace-nowrap">
-                        {formatRM(it.totalPrice)}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <select
-                          value={it.category}
-                          onChange={(e) => handleItemChange(idx, 'category', e.target.value)}
-                          className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-xs bg-white min-h-[38px]"
-                        >
-                          {availableCategories.map((cat) => (
-                            <option key={cat} value={cat}>
-                              {cat}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="py-2.5 px-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() => removeItemRow(idx)}
-                          className="p-2 rounded-lg text-red-600 hover:bg-red-50"
-                          aria-label="Buang baris"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {items.map((it, idx) => {
+                    const subOptions = getSubcategoryOptionsForRow(it.category, it.subcategory);
+                    const isCustom = Boolean(customSubcategoryRows[idx]) || !subOptions.includes(it.subcategory);
+                    return (
+                      <tr key={idx} className="hover:bg-slate-50/70 align-top">
+                        <td className="py-2.5 px-3">
+                          <textarea
+                            rows={2}
+                            value={it.name}
+                            onChange={(e) => handleItemChange(idx, 'name', e.target.value)}
+                            className="w-full min-w-[200px] min-h-[44px] px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-medium text-slate-900 resize focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                          />
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={it.quantity}
+                            onFocus={(e) => e.target.select()}
+                            onChange={(e) =>
+                              handleItemChange(idx, 'quantity', Math.max(0, Number(e.target.value) || 0))
+                            }
+                            className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-xs font-mono text-right min-h-[38px]"
+                          />
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={it.unitPrice}
+                            onFocus={(e) => e.target.select()}
+                            onChange={(e) =>
+                              handleItemChange(idx, 'unitPrice', Math.max(0, Number(e.target.value) || 0))
+                            }
+                            className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-xs font-mono text-right min-h-[38px]"
+                          />
+                        </td>
+                        <td className="py-3.5 px-3 text-right font-mono font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                          {formatRM(it.totalPrice)}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <select
+                            value={it.category}
+                            onChange={(e) => handleItemChange(idx, 'category', e.target.value)}
+                            className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-xs bg-white min-h-[38px]"
+                          >
+                            {availableCategories.map((cat) => (
+                              <option key={cat} value={cat}>
+                                {cat}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <select
+                            value={isCustom ? '__CUSTOM__' : it.subcategory}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === '__CUSTOM__') {
+                                setCustomSubcategoryRows((prev) => ({ ...prev, [idx]: true }));
+                                if (subOptions.includes(it.subcategory)) {
+                                  handleItemChange(idx, 'subcategory', '');
+                                }
+                              } else {
+                                setCustomSubcategoryRows((prev) => ({ ...prev, [idx]: false }));
+                                handleItemChange(idx, 'subcategory', val);
+                              }
+                            }}
+                            className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-xs bg-white min-h-[38px]"
+                          >
+                            {subOptions.map((sub) => (
+                              <option key={sub} value={sub}>
+                                {sub}
+                              </option>
+                            ))}
+                            <option value="__CUSTOM__">Taip Subkategori Tersuai...</option>
+                          </select>
+                          {isCustom && (
+                            <input
+                              type="text"
+                              maxLength={60}
+                              value={it.subcategory}
+                              onChange={(e) => handleItemChange(idx, 'subcategory', e.target.value)}
+                              placeholder="Subkategori..."
+                              className="w-full mt-1.5 px-2 py-1.5 border border-slate-300 rounded-lg text-xs min-h-[34px]"
+                            />
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => removeItemRow(idx)}
+                            className="p-2 rounded-lg text-red-600 hover:bg-red-50"
+                            aria-label="Buang baris"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1133,6 +1352,8 @@ export function ReceiptCenterPage() {
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-1.5">
               <div><strong className="text-slate-700">Kedai:</strong> {storeName}</div>
               <div><strong className="text-slate-700">No. Resit:</strong> {receiptNumber || 'Tiada'}</div>
+              <div><strong className="text-slate-700">Kaedah Bayaran:</strong> {paymentMethod}</div>
+              <div><strong className="text-slate-700">Dibayar Oleh:</strong> {paidByUserId || profile.userId}</div>
               <div><strong className="text-slate-700">Jumlah:</strong> {formatRM(grandTotal)}</div>
               <div><strong className="text-slate-700">Bilangan Item:</strong> {items.length} barang</div>
             </div>

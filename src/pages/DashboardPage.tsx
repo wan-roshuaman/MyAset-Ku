@@ -20,15 +20,25 @@ import {
   ArrowRight,
   Bell,
   Calendar,
+  CreditCard,
   Flame,
   FolderKanban,
   Package,
+  Receipt,
   ShieldCheck,
   ShoppingBag,
+  User,
   Wrench,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { subscribeDashboardData, subscribeSystemSettings } from '../services/firestoreService';
+import {
+  subscribeDashboardData,
+  subscribeFamilyUsers,
+  subscribeSystemSettings,
+  syncFamilyMemberUserIds,
+} from '../services/firestoreService';
+import { subscribeReceipts } from '../services/transactionService';
 import { detectSystemAlerts } from '../services/reminderService';
 import type {
   Asset,
@@ -36,10 +46,17 @@ import type {
   DashboardDateRangePreset,
   MaintenanceRecord,
   Purchase,
+  ReceiptRecord,
   Reminder,
   SystemSetting,
   UsageLog,
+  UserProfile,
 } from '../types';
+import {
+  buildMatchedReceiptEntries,
+  computeActualSpendMetrics,
+  type ActualSpendMetrics,
+} from '../utils/actualSpend';
 import { formatDateMY, formatRM, toISODate } from '../utils/formatters';
 
 const CHART_COLORS = ['#0F172A', '#16A34A', '#0284C7', '#D97706', '#64748B', '#0D9488'];
@@ -58,17 +75,41 @@ function EmptyChartState({ title, description }: { title: string; description: s
   );
 }
 
+type PayerDetailScope = 'JULAT' | 'TAHUN_SEMASA' | 'SEMUA';
+
+interface PayerCatalogEntry {
+  payerId: string;
+  displayName?: string;
+  items: Purchase[];
+  metrics: ActualSpendMetrics;
+  receiptCount: number;
+  percentage: number;
+  avgPerTransaction: number;
+  topPaymentMethod: string;
+  latestDate?: string;
+  paymentBreakdown: Array<{ method: string; count: number; total: number }>;
+  categoryBreakdown: Array<{ categoryName: string; count: number; total: number }>;
+}
+
 export function DashboardPage() {
   const { family, profile } = useAuth();
+  const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'FAMILY_ADMIN';
 
   const [assets, setAssets] = useState<Asset[]>([]);
   const [purchases, setPurchases] = useState<Purchase[]>([]);
+  const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
   const [maintenance, setMaintenance] = useState<MaintenanceRecord[]>([]);
   const [usageLogs, setUsageLogs] = useState<UsageLog[]>([]);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [familyUsers, setFamilyUsers] = useState<UserProfile[]>([]);
   const [settings, setSettings] = useState<SystemSetting | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const [payerModal, setPayerModal] = useState<{
+    payerId: string;
+    scope: PayerDetailScope;
+  } | null>(null);
 
   const [preset, setPreset] = useState<DashboardDateRangePreset>('TAHUN_INI');
   const [customStart, setCustomStart] = useState(() => {
@@ -92,12 +133,22 @@ export function DashboardPage() {
       onReminders: setReminders,
       onCategories: setCategories,
     });
+    const unsubReceipts = subscribeReceipts(family.id, profile.uid, setReceipts);
     const unsubSettings = subscribeSystemSettings(family.id, setSettings);
+    let unsubUsers: (() => void) | undefined;
+    if (isAdmin) {
+      unsubUsers = subscribeFamilyUsers(family.id, profile.uid, (list) => {
+        setFamilyUsers(list);
+        syncFamilyMemberUserIds(family, list);
+      });
+    }
     return () => {
       unsubData();
+      unsubReceipts();
       unsubSettings();
+      if (unsubUsers) unsubUsers();
     };
-  }, [family, profile]);
+  }, [family, profile, isAdmin]);
 
   const dateBounds = useMemo(() => {
     const now = new Date();
@@ -135,6 +186,224 @@ export function DashboardPage() {
     () => usageLogs.filter((u) => inRange(u.usageDate)),
     [usageLogs, dateBounds]
   );
+
+  const currentYearStr = String(new Date().getFullYear());
+
+  const currentYearPurchases = useMemo(
+    () => purchases.filter((p) => (p.purchaseDate || '').startsWith(currentYearStr)),
+    [purchases, currentYearStr]
+  );
+
+  const matchedReceiptEntries = useMemo(
+    () => buildMatchedReceiptEntries(purchases, receipts),
+    [purchases, receipts]
+  );
+
+  const purchaseReceiptPayerMap = useMemo(() => {
+    const map = new Map<string, string>();
+    matchedReceiptEntries.forEach((entry) => {
+      const rPayer = (entry.receipt.paidByUserId || '').trim();
+      if (rPayer) {
+        entry.matchedPurchases.forEach((p) => {
+          map.set(p.id, rPayer);
+        });
+      }
+    });
+    return map;
+  }, [matchedReceiptEntries]);
+
+  const userDisplayNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    familyUsers.forEach((u) => {
+      if (u.userId) {
+        map.set(u.userId.trim().toLowerCase(), u.displayName);
+      }
+    });
+    if (profile?.userId && profile?.displayName) {
+      map.set(profile.userId.trim().toLowerCase(), profile.displayName);
+    }
+    return map;
+  }, [familyUsers, profile?.userId, profile?.displayName]);
+
+  const categoryNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    categories.forEach((c) => {
+      if (c.id) map.set(c.id, c.name);
+      if (c.name) map.set(c.name, c.name);
+      if (c.code) map.set(c.code, c.name);
+    });
+    return map;
+  }, [categories]);
+
+  const buildPayerCatalog = useMemo(() => {
+    const baseUserIds = new Set<string>();
+    if (familyUsers.length > 0) {
+      familyUsers
+        .filter((u) => u.status === 'AKTIF' && u.userId)
+        .forEach((u) => baseUserIds.add(u.userId.trim()));
+    } else {
+      (family?.memberUserIds || []).forEach((id) => {
+        if (id && id.trim()) baseUserIds.add(id.trim());
+      });
+    }
+    if (profile?.userId) baseUserIds.add(profile.userId.trim());
+
+    const resolvePayerId = (p: Purchase) => {
+      const direct = (p.paidByUserId || '').trim();
+      if (direct) return direct;
+      const fromReceipt = purchaseReceiptPayerMap.get(p.id);
+      if (fromReceipt) return fromReceipt;
+      return 'Tidak Dinyatakan';
+    };
+
+    const resolveCatName = (p: Purchase) => {
+      if (!p.categoryId) return 'Lain-lain';
+      return categoryNameMap.get(p.categoryId) || p.categoryId;
+    };
+
+    return (targetPurchases: Purchase[]): {
+      entries: PayerCatalogEntry[];
+      totalActual: number;
+      totalTax: number;
+    } => {
+      const overallMetrics = computeActualSpendMetrics(targetPurchases, matchedReceiptEntries, true);
+      const grouped = new Map<string, Purchase[]>();
+
+      baseUserIds.forEach((id) => {
+        grouped.set(id, []);
+      });
+
+      targetPurchases.forEach((p) => {
+        const pid = resolvePayerId(p);
+        const list = grouped.get(pid) || [];
+        list.push(p);
+        grouped.set(pid, list);
+      });
+
+      const entries: PayerCatalogEntry[] = Array.from(grouped.entries()).map(([payerId, items]) => {
+        const sortedItems = [...items].sort((a, b) =>
+          (b.purchaseDate || '').localeCompare(a.purchaseDate || '')
+        );
+        const metrics = computeActualSpendMetrics(sortedItems, matchedReceiptEntries, true);
+        const receiptKeys = new Set<string>();
+        sortedItems.forEach((p) => {
+          const rk = (p.receiptNumber || '').trim() || (p.receiptUrl || '').trim();
+          if (rk) receiptKeys.add(`${p.purchaseDate || ''}_${rk}`);
+        });
+
+        const payMap = new Map<string, { count: number; total: number }>();
+        const catMap = new Map<string, { count: number; total: number }>();
+        sortedItems.forEach((p) => {
+          const method = (p.paymentMethod || '').trim() || 'Tidak Dinyatakan';
+          const prevPay = payMap.get(method) || { count: 0, total: 0 };
+          prevPay.count += 1;
+          prevPay.total += p.totalPrice || 0;
+          payMap.set(method, prevPay);
+
+          const cName = resolveCatName(p);
+          const prevCat = catMap.get(cName) || { count: 0, total: 0 };
+          prevCat.count += 1;
+          prevCat.total += p.totalPrice || 0;
+          catMap.set(cName, prevCat);
+        });
+
+        const paymentBreakdown = Array.from(payMap.entries())
+          .map(([method, val]) => ({ method, ...val }))
+          .sort((a, b) => b.total - a.total);
+        const categoryBreakdown = Array.from(catMap.entries())
+          .map(([categoryName, val]) => ({ categoryName, ...val }))
+          .sort((a, b) => b.total - a.total);
+
+        const percentage =
+          overallMetrics.actualTotal > 0
+            ? (metrics.actualTotal / overallMetrics.actualTotal) * 100
+            : 0;
+
+        return {
+          payerId,
+          displayName: userDisplayNameMap.get(payerId.toLowerCase()),
+          items: sortedItems,
+          metrics,
+          receiptCount: receiptKeys.size,
+          percentage,
+          avgPerTransaction: sortedItems.length > 0 ? metrics.actualTotal / sortedItems.length : 0,
+          topPaymentMethod: paymentBreakdown[0]?.method || 'Tiada rekod',
+          latestDate: sortedItems[0]?.purchaseDate,
+          paymentBreakdown,
+          categoryBreakdown,
+        };
+      });
+
+      entries.sort((a, b) => {
+        if (b.metrics.actualTotal !== a.metrics.actualTotal) {
+          return b.metrics.actualTotal - a.metrics.actualTotal;
+        }
+        return a.payerId.localeCompare(b.payerId, 'ms');
+      });
+
+      return {
+        entries,
+        totalActual: overallMetrics.actualTotal,
+        totalTax: overallMetrics.taxTotal,
+      };
+    };
+  }, [
+    familyUsers,
+    family?.memberUserIds,
+    profile?.userId,
+    purchaseReceiptPayerMap,
+    categoryNameMap,
+    matchedReceiptEntries,
+    userDisplayNameMap,
+  ]);
+
+  const rangePayerCatalog = useMemo(
+    () => buildPayerCatalog(filteredPurchases),
+    [buildPayerCatalog, filteredPurchases]
+  );
+
+  const yearPayerCatalog = useMemo(
+    () => buildPayerCatalog(currentYearPurchases),
+    [buildPayerCatalog, currentYearPurchases]
+  );
+
+  const allTimePayerCatalog = useMemo(
+    () => buildPayerCatalog(purchases),
+    [buildPayerCatalog, purchases]
+  );
+
+  const activePayerDetail = useMemo(() => {
+    if (!payerModal) return null;
+    const sourceCatalog =
+      payerModal.scope === 'JULAT'
+        ? rangePayerCatalog
+        : payerModal.scope === 'TAHUN_SEMASA'
+          ? yearPayerCatalog
+          : allTimePayerCatalog;
+    const entry = sourceCatalog.entries.find((e) => e.payerId === payerModal.payerId) || {
+      payerId: payerModal.payerId,
+      displayName: userDisplayNameMap.get(payerModal.payerId.toLowerCase()),
+      items: [],
+      metrics: computeActualSpendMetrics([], matchedReceiptEntries, true),
+      receiptCount: 0,
+      percentage: 0,
+      avgPerTransaction: 0,
+      topPaymentMethod: 'Tiada rekod',
+      paymentBreakdown: [],
+      categoryBreakdown: [],
+    };
+    return {
+      entry,
+      catalogTotal: sourceCatalog.totalActual,
+    };
+  }, [
+    payerModal,
+    rangePayerCatalog,
+    yearPayerCatalog,
+    allTimePayerCatalog,
+    userDisplayNameMap,
+    matchedReceiptEntries,
+  ]);
 
   // KPI Real Calculations
   const kpis = useMemo(() => {
@@ -618,6 +887,178 @@ export function DashboardPage() {
         </section>
       )}
 
+      {/* 2 Katalog Statistik Dibayar Oleh (ID Pengguna) */}
+      {!loading && (
+        <section
+          aria-label="Katalog Statistik Dibayar Oleh"
+          className="grid grid-cols-1 lg:grid-cols-2 gap-6"
+        >
+          {/* Katalog 1: Statistik Pembayar Mengikut Julat Tarikh */}
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-4 min-w-0">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <User className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <h3 className="font-display text-sm font-bold text-slate-900">
+                    Katalog Statistik Dibayar Oleh (Julat Dipilih)
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-500 mt-1">
+                  Perbelanjaan sebenar termasuk cukai bagi {formatDateMY(dateBounds.start)} – {formatDateMY(dateBounds.end)}. Klik mana-mana ID Pengguna untuk perincian.
+                </p>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="text-[11px] text-slate-500">Jumlah Julat</div>
+                <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                  {formatRM(rangePayerCatalog.totalActual)}
+                </div>
+              </div>
+            </div>
+
+            {rangePayerCatalog.entries.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg bg-slate-50/50">
+                Tiada rekod ID Pengguna atau pembelian dalam julat tarikh ini.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {rangePayerCatalog.entries.map((item) => (
+                  <button
+                    key={`range_${item.payerId}`}
+                    type="button"
+                    onClick={() => setPayerModal({ payerId: item.payerId, scope: 'JULAT' })}
+                    className="w-full text-left p-3.5 rounded-lg border border-slate-200 bg-slate-50/60 hover:bg-slate-100/80 hover:border-slate-300 transition-colors cursor-pointer space-y-2 min-h-[44px]"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <span className="font-mono text-sm font-bold text-slate-900 break-all">
+                          {item.payerId}
+                        </span>
+                        {item.displayName && (
+                          <span className="text-xs text-slate-500 ml-2">
+                            {item.displayName}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono text-sm font-bold text-slate-900 tabular-nums shrink-0">
+                        {formatRM(item.metrics.actualTotal)}
+                      </span>
+                    </div>
+
+                    <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-600 rounded-full transition-all"
+                        style={{ width: `${Math.min(100, item.percentage)}%` }}
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                        <span>{item.items.length} transaksi</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{item.receiptCount} resit</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{item.percentage.toFixed(1)}%</span>
+                        {item.metrics.taxTotal > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>Cukai {formatRM(item.metrics.taxTotal)}</span>
+                          </>
+                        )}
+                      </div>
+                      <span className="font-semibold text-emerald-700 whitespace-nowrap shrink-0">
+                        Perincian →
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Katalog 2: Statistik Pembayar Tahun Semasa & Kaedah Bayaran */}
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-4 min-w-0">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <CreditCard className="w-4 h-4 text-blue-700 shrink-0" />
+                  <h3 className="font-display text-sm font-bold text-slate-900">
+                    Katalog Statistik Dibayar Oleh (Tahun {currentYearStr} &amp; Kaedah Bayaran)
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-500 mt-1">
+                  Ringkasan tahunan mengikut ID Pengguna beserta kaedah bayaran utama &amp; purata transaksi. Klik untuk perincian.
+                </p>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="text-[11px] text-slate-500">Tahun {currentYearStr}</div>
+                <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                  {formatRM(yearPayerCatalog.totalActual)}
+                </div>
+              </div>
+            </div>
+
+            {yearPayerCatalog.entries.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg bg-slate-50/50">
+                Tiada rekod ID Pengguna atau pembelian bagi tahun {currentYearStr}.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {yearPayerCatalog.entries.map((item) => (
+                  <button
+                    key={`year_${item.payerId}`}
+                    type="button"
+                    onClick={() => setPayerModal({ payerId: item.payerId, scope: 'TAHUN_SEMASA' })}
+                    className="w-full text-left p-3.5 rounded-lg border border-slate-200 bg-slate-50/60 hover:bg-slate-100/80 hover:border-slate-300 transition-colors cursor-pointer space-y-2 min-h-[44px]"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <span className="font-mono text-sm font-bold text-slate-900 break-all">
+                          {item.payerId}
+                        </span>
+                        {item.displayName && (
+                          <span className="text-xs text-slate-500 ml-2">
+                            {item.displayName}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono text-sm font-bold text-slate-900 tabular-nums shrink-0">
+                        {formatRM(item.metrics.actualTotal)}
+                      </span>
+                    </div>
+
+                    <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-blue-600 rounded-full transition-all"
+                        style={{ width: `${Math.min(100, item.percentage)}%` }}
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                        <span>{item.topPaymentMethod}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{item.items.length} item</span>
+                        <span aria-hidden="true">·</span>
+                        <span>Purata {formatRM(item.avgPerTransaction)}</span>
+                        {item.latestDate && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>Terkini {formatDateMY(item.latestDate)}</span>
+                          </>
+                        )}
+                      </div>
+                      <span className="font-semibold text-blue-700 whitespace-nowrap shrink-0">
+                        Perincian →
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* 6 Carta Analitik */}
       <section aria-label="Analisis Carta" className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Carta 1: Perbelanjaan Mengikut Bulan */}
@@ -796,6 +1237,285 @@ export function DashboardPage() {
           )}
         </div>
       </section>
+
+      {/* Modal Perincian Katalog Statistik Dibayar Oleh */}
+      {payerModal && activePayerDetail && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-3 bg-slate-50">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <Receipt className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <h3 className="font-display text-base font-bold text-slate-900 truncate">
+                    Perincian Dibayar Oleh: <span className="font-mono">{activePayerDetail.entry.payerId}</span>
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {activePayerDetail.entry.displayName ? `${activePayerDetail.entry.displayName} · ` : ''}
+                  {payerModal.scope === 'JULAT'
+                    ? `Julat Dipilih (${formatDateMY(dateBounds.start)} – ${formatDateMY(dateBounds.end)})`
+                    : payerModal.scope === 'TAHUN_SEMASA'
+                      ? `Sepanjang Tahun ${currentYearStr}`
+                      : 'Semua Masa'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPayerModal(null)}
+                className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 shrink-0"
+                aria-label="Tutup modal perincian"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-5">
+              {/* Penukar Tempoh dalam Modal */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                  {(
+                    [
+                      { id: 'JULAT', label: 'Julat Dipilih' },
+                      { id: 'TAHUN_SEMASA', label: `Tahun ${currentYearStr}` },
+                      { id: 'SEMUA', label: 'Semua Masa' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setPayerModal({ payerId: payerModal.payerId, scope: tab.id })}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                        payerModal.scope === tab.id
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                <Link
+                  to="/pembelian"
+                  onClick={() => setPayerModal(null)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap"
+                >
+                  <span>Lihat di Rekod Pembelian</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+
+              {/* Ringkasan 4 Metrik Utama */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50">
+                  <div className="text-[11px] text-slate-500">Perbelanjaan Sebenar</div>
+                  <div className="font-mono text-base font-bold text-slate-900 mt-1 tabular-nums">
+                    {formatRM(activePayerDetail.entry.metrics.actualTotal)}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50">
+                  <div className="text-[11px] text-slate-500">Harga Item &amp; Cukai</div>
+                  <div className="font-mono text-sm font-bold text-slate-900 mt-1 tabular-nums">
+                    {formatRM(activePayerDetail.entry.metrics.itemsTotal)}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                    Cukai: +{formatRM(activePayerDetail.entry.metrics.taxTotal)}
+                    {activePayerDetail.entry.metrics.discountTotal > 0
+                      ? ` · Diskaun: -${formatRM(activePayerDetail.entry.metrics.discountTotal)}`
+                      : ''}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50">
+                  <div className="text-[11px] text-slate-500">Transaksi &amp; Resit</div>
+                  <div className="font-mono text-base font-bold text-slate-900 mt-1 tabular-nums">
+                    {activePayerDetail.entry.items.length} item
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                    {activePayerDetail.entry.receiptCount} resit · Purata {formatRM(activePayerDetail.entry.avgPerTransaction)}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50">
+                  <div className="text-[11px] text-slate-500">Sumbangan Pembayar</div>
+                  <div className="font-mono text-base font-bold text-emerald-700 mt-1 tabular-nums">
+                    {activePayerDetail.entry.percentage.toFixed(1)}%
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                    Daripada {formatRM(activePayerDetail.catalogTotal)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Pecahan Kaedah Bayaran & Kategori */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="border border-slate-200 rounded-lg p-4 space-y-3">
+                  <h4 className="text-xs font-bold text-slate-900">
+                    Pecahan Kaedah Bayaran ({activePayerDetail.entry.paymentBreakdown.length})
+                  </h4>
+                  {activePayerDetail.entry.paymentBreakdown.length === 0 ? (
+                    <p className="text-xs text-slate-500">Tiada rekod kaedah bayaran.</p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {activePayerDetail.entry.paymentBreakdown.map((pb) => {
+                        const pct =
+                          activePayerDetail.entry.metrics.itemsTotal > 0
+                            ? (pb.total / activePayerDetail.entry.metrics.itemsTotal) * 100
+                            : 0;
+                        return (
+                          <div key={pb.method} className="space-y-1">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-medium text-slate-800 truncate">{pb.method}</span>
+                              <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0">
+                                {formatRM(pb.total)} · {pb.count} item
+                              </span>
+                            </div>
+                            <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-blue-600 rounded-full"
+                                style={{ width: `${Math.min(100, pct)}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="border border-slate-200 rounded-lg p-4 space-y-3">
+                  <h4 className="text-xs font-bold text-slate-900">
+                    Pecahan Mengikut Kategori ({activePayerDetail.entry.categoryBreakdown.length})
+                  </h4>
+                  {activePayerDetail.entry.categoryBreakdown.length === 0 ? (
+                    <p className="text-xs text-slate-500">Tiada rekod kategori.</p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {activePayerDetail.entry.categoryBreakdown.map((cb) => {
+                        const pct =
+                          activePayerDetail.entry.metrics.itemsTotal > 0
+                            ? (cb.total / activePayerDetail.entry.metrics.itemsTotal) * 100
+                            : 0;
+                        return (
+                          <div key={cb.categoryName} className="space-y-1">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-medium text-slate-800 truncate">{cb.categoryName}</span>
+                              <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0">
+                                {formatRM(cb.total)} · {cb.count} item
+                              </span>
+                            </div>
+                            <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-emerald-600 rounded-full"
+                                style={{ width: `${Math.min(100, pct)}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Senarai Transaksi Pembelian */}
+              <div className="border border-slate-200 rounded-lg overflow-hidden">
+                <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-slate-900">
+                    Senarai Transaksi ({activePayerDetail.entry.items.length})
+                  </h4>
+                </div>
+                {activePayerDetail.entry.items.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-500">
+                    Tiada rekod transaksi pembelian bagi pembayar ini dalam tempoh yang dipilih.
+                  </div>
+                ) : (
+                  <>
+                    <div className="hidden sm:block overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600">
+                            <th className="py-2.5 px-3 font-semibold">Tarikh</th>
+                            <th className="py-2.5 px-3 font-semibold">Barang &amp; Kategori</th>
+                            <th className="py-2.5 px-3 font-semibold">Pembekal / Resit</th>
+                            <th className="py-2.5 px-3 font-semibold">Kaedah Bayaran</th>
+                            <th className="py-2.5 px-3 font-semibold text-right">Jumlah</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {activePayerDetail.entry.items.map((p) => {
+                            const catLabel = p.categoryId ? categoryNameMap.get(p.categoryId) || p.categoryId : 'Lain-lain';
+                            return (
+                              <tr key={p.id} className="hover:bg-slate-50">
+                                <td className="py-2.5 px-3 font-mono text-slate-700 whitespace-nowrap tabular-nums">
+                                  {formatDateMY(p.purchaseDate)}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <div className="font-semibold text-slate-900">{p.itemName}</div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {catLabel}
+                                    {p.subcategory ? ` · ${p.subcategory}` : ''}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-600">
+                                  <div>{p.supplier || '-'}</div>
+                                  {p.receiptNumber && (
+                                    <div className="text-[11px] font-mono text-slate-500">
+                                      Resit: {p.receiptNumber}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-700">
+                                  {p.paymentMethod || '-'}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-900 whitespace-nowrap tabular-nums">
+                                  {formatRM(p.totalPrice)}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="sm:hidden divide-y divide-slate-100">
+                      {activePayerDetail.entry.items.map((p) => {
+                        const catLabel = p.categoryId ? categoryNameMap.get(p.categoryId) || p.categoryId : 'Lain-lain';
+                        return (
+                          <div key={p.id} className="p-3 space-y-1 text-xs">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="font-semibold text-slate-900">{p.itemName}</div>
+                              <div className="font-mono font-bold text-slate-900 shrink-0 tabular-nums">
+                                {formatRM(p.totalPrice)}
+                              </div>
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {formatDateMY(p.purchaseDate)} · {catLabel}
+                              {p.subcategory ? ` · ${p.subcategory}` : ''}
+                            </div>
+                            <div className="text-[11px] text-slate-600">
+                              {p.paymentMethod || 'Tiada kaedah'}
+                              {p.supplier ? ` · ${p.supplier}` : ''}
+                              {p.receiptNumber ? ` · Resit: ${p.receiptNumber}` : ''}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="px-4 sm:px-6 py-3 border-t border-slate-200 bg-slate-50 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setPayerModal(null)}
+                className="px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-semibold min-h-[40px]"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

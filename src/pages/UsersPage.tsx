@@ -8,6 +8,7 @@ import {
   deleteOrphanUserRecord,
   deleteUserProfileRecord,
   subscribeFamilyUsers,
+  syncFamilyMemberUserIds,
   updateUserRoleOrDetails,
 } from '../services/firestoreService';
 import type { RecordStatus, UserProfile, UserRole } from '../types';
@@ -18,7 +19,7 @@ type UserSortKey = 'userId' | 'displayName' | 'relation' | 'role' | 'status';
 const DEFAULT_RELATIONS = ['Suami', 'Isteri', 'Anak', 'Bapa', 'Ibu', 'Penjaga', 'Ahli Keluarga', 'Lain-lain'];
 
 export function UsersPage() {
-  const { family, profile } = useAuth();
+  const { family, profile, refreshProfile } = useAuth();
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [sortState, setSortState] = useState<SortState<UserSortKey>>({
@@ -41,6 +42,8 @@ export function UsersPage() {
   const [newPassword, setNewPassword] = useState('');
 
   const [editUserTarget, setEditUserTarget] = useState<UserProfile | null>(null);
+  const [editUserId, setEditUserId] = useState('');
+  const [syncHistoricalPayerRecords, setSyncHistoricalPayerRecords] = useState(true);
   const [editDisplayName, setEditDisplayName] = useState('');
   const [editRelation, setEditRelation] = useState('');
   const [editRole, setEditRole] = useState<UserRole>('FAMILY_MEMBER');
@@ -52,6 +55,7 @@ export function UsersPage() {
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const isSuperAdmin = profile?.role === 'SUPER_ADMIN';
+  const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'FAMILY_ADMIN';
 
   useEffect(() => {
     if (!family || !profile) return;
@@ -59,9 +63,12 @@ export function UsersPage() {
     const unsub = subscribeFamilyUsers(family.id, profile.uid, (list) => {
       setUsers(list);
       setLoading(false);
+      if (isAdmin) {
+        syncFamilyMemberUserIds(family, list).catch(() => {});
+      }
     });
     return () => unsub();
-  }, [family, profile]);
+  }, [family, profile, isAdmin]);
 
   const sortedUsers = useMemo(() => {
     const dir = sortState.dir === 'asc' ? 1 : -1;
@@ -144,6 +151,8 @@ export function UsersPage() {
 
   const handleOpenEdit = (u: UserProfile) => {
     setEditUserTarget(u);
+    setEditUserId(u.userId);
+    setSyncHistoricalPayerRecords(true);
     setEditDisplayName(u.displayName);
     setEditRelation(u.relation || 'Ahli Keluarga');
     setEditRole(u.role);
@@ -153,24 +162,34 @@ export function UsersPage() {
 
   const handleSaveEditUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editUserTarget || !profile) return;
+    if (!isAdmin || !editUserTarget || !profile) return;
     setFeedback(null);
     setSubmitting(true);
+    const nextUserId = editUserId.trim().toLowerCase();
+    const userIdChanged = nextUserId !== editUserTarget.userId.trim().toLowerCase();
     try {
-      await updateUserRoleOrDetails(
+      const result = await updateUserRoleOrDetails(
         editUserTarget,
         {
+          userId: nextUserId,
           displayName: editDisplayName,
           role: editRole,
           status: editStatus,
           relation: editRelation,
           phone: editPhone,
+          syncHistoricalPayerRecords: userIdChanged && syncHistoricalPayerRecords,
         },
         profile
       );
+      if (userIdChanged || editUserTarget.uid === profile.uid) {
+        await refreshProfile();
+      }
       setFeedback({
         type: 'success',
-        message: `Maklumat pengguna "${editUserTarget.userId}" berjaya dikemas kini.`,
+        message:
+          userIdChanged && result.updatedRecordsCount > 0
+            ? `Maklumat pengguna berjaya dikemas kini kepada "${nextUserId}" (${result.updatedRecordsCount} rekod pembelian & resit sedia ada turut diselaraskan).`
+            : `Maklumat pengguna "${nextUserId}" berjaya dikemas kini.`,
       });
       setEditUserTarget(null);
     } catch (err) {
@@ -212,7 +231,15 @@ export function UsersPage() {
   };
 
   const handleConfirmDeleteUser = async () => {
-    if (!deleteTarget || !profile || deleteTarget.role === 'SUPER_ADMIN' || deleteTarget.uid === profile.uid) return;
+    if (
+      !isAdmin ||
+      !deleteTarget ||
+      !profile ||
+      deleteTarget.role === 'SUPER_ADMIN' ||
+      deleteTarget.uid === profile.uid
+    ) {
+      return;
+    }
     setSubmitting(true);
     setFeedback(null);
     try {
@@ -349,23 +376,26 @@ export function UsersPage() {
                       </td>
                       <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
                         {isLegacyOrphan ? (
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(u)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Padam</span>
-                          </button>
+                          isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(u)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Padam</span>
+                            </button>
+                          )
                         ) : (
                           <>
                             <button
                               type="button"
                               onClick={() => handleOpenEdit(u)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              className="inline-flex items-center justify-center px-2.5 py-1.5 rounded-md border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              aria-label={`Sunting ${u.displayName}`}
+                              title="Sunting"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
-                              <span>Sunting</span>
                             </button>
                             <button
                               type="button"
@@ -375,7 +405,7 @@ export function UsersPage() {
                               <KeyRound className="w-3.5 h-3.5" />
                               <span>Reset Password</span>
                             </button>
-                            {u.uid !== profile?.uid && u.role !== 'SUPER_ADMIN' && (
+                            {isAdmin && u.uid !== profile?.uid && u.role !== 'SUPER_ADMIN' && (
                               <button
                                 type="button"
                                 onClick={() => setDeleteTarget(u)}
@@ -437,23 +467,26 @@ export function UsersPage() {
                   </div>
                   <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2">
                     {isLegacyOrphan ? (
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(u)}
-                        className="col-span-2 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-red-200 text-xs font-medium text-red-700 min-h-[44px]"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Padam</span>
-                      </button>
+                      isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(u)}
+                          className="col-span-2 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-red-200 text-xs font-medium text-red-700 min-h-[44px]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Padam</span>
+                        </button>
+                      )
                     ) : (
                       <>
                         <button
                           type="button"
                           onClick={() => handleOpenEdit(u)}
-                          className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                          className="inline-flex items-center justify-center py-2 px-3 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                          aria-label={`Sunting ${u.displayName}`}
+                          title="Sunting"
                         >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>Sunting</span>
+                          <Edit3 className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
@@ -472,7 +505,7 @@ export function UsersPage() {
                             {u.status === 'AKTIF' ? 'Nyahaktif' : 'Aktifkan'}
                           </button>
                         )}
-                        {u.uid !== profile?.uid && u.role !== 'SUPER_ADMIN' && (
+                        {isAdmin && u.uid !== profile?.uid && u.role !== 'SUPER_ADMIN' && (
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(u)}
@@ -720,6 +753,44 @@ export function UsersPage() {
               </button>
             </div>
             <form onSubmit={handleSaveEditUser} className="mt-4 space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  ID Pengguna
+                </label>
+                <input
+                  type="text"
+                  value={editUserId}
+                  onChange={(e) => setEditUserId(e.target.value)}
+                  placeholder="cth: siti_ibu"
+                  minLength={3}
+                  maxLength={32}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono min-h-[44px]"
+                  required
+                />
+                <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                  Digunakan sebagai pilihan &quot;Dibayar Oleh&quot; pada Semakan Sebelum Simpan, Rekod Pembelian dan katalog statistik. Huruf, nombor, _, ., - sahaja (3–32 aksara).
+                </p>
+                {editUserId.trim().toLowerCase() !== editUserTarget.userId.trim().toLowerCase() && (
+                  <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 space-y-2">
+                    <label className="flex items-start gap-2 text-xs text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={syncHistoricalPayerRecords}
+                        onChange={(e) => setSyncHistoricalPayerRecords(e.target.checked)}
+                        className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 w-4 h-4 shrink-0"
+                      />
+                      <span>
+                        Kemas kini rekod pembelian &amp; resit sedia ada daripada{' '}
+                        <span className="font-mono font-semibold">{editUserTarget.userId}</span> kepada{' '}
+                        <span className="font-mono font-semibold">{editUserId.trim().toLowerCase() || '...'}</span>
+                      </span>
+                    </label>
+                    <p className="text-[11px] text-amber-800 leading-relaxed">
+                      Nota: E-mel log masuk Firebase Auth bagi akaun sedia ada kekal menggunakan ID pendaftaran asal.
+                    </p>
+                  </div>
+                )}
+              </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Penuh</label>
                 <input

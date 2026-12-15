@@ -308,6 +308,7 @@ export function buildPurchaseRows(
       'Tarikh Pembelian': p.purchaseDate ? formatDateMY(p.purchaseDate) : '',
       'Nama Item': p.itemName,
       Kategori: catName,
+      Subkategori: p.subcategory || '',
       'Kod Aset': linkedAsset?.assetCode || '',
       'Aset Berkaitan': linkedAsset?.name || '',
       Kuantiti: p.quantity,
@@ -315,6 +316,7 @@ export function buildPurchaseRows(
       'Jumlah Harga (RM)': Number((p.totalPrice || 0).toFixed(2)),
       Pembekal: p.supplier || '',
       'Kaedah Bayaran': p.paymentMethod || '',
+      'Dibayar Oleh (ID Pengguna)': p.paidByUserId || '',
       'Waranti (Bulan)': p.warrantyMonths ?? '',
       'No. Resit': p.receiptNumber || '',
       'Pautan Resit': p.receiptUrl || '',
@@ -962,12 +964,17 @@ async function importPurchaseRows(
 
     const rawCat = cleanText(pickCell(row, 'Kategori', 'category'), 60);
     const matchedCat = rawCat ? resolveCategoryMatch(rawCat, categories) : undefined;
+    const subcategory = cleanText(pickCell(row, 'Subkategori', 'subcategory'), 60);
     const rawAssetCode = cleanText(pickCell(row, 'Kod Aset', 'assetCode'), 32);
     const rawAssetName = cleanText(pickCell(row, 'Aset Berkaitan', 'Nama Aset', 'assetName'), 120);
     const matchedAsset = resolveAssetMatch(rawAssetCode, rawAssetName, assets);
 
     const supplier = cleanText(pickCell(row, 'Pembekal', 'Kedai', 'supplier'), 100);
     const paymentMethod = cleanText(pickCell(row, 'Kaedah Bayaran', 'paymentMethod'), 40);
+    const paidByUserId = cleanText(
+      pickCell(row, 'Dibayar Oleh (ID Pengguna)', 'Dibayar Oleh', 'paidByUserId'),
+      32
+    );
     const warrantyMonths = parseExcelNumber(
       pickCell(row, 'Waranti (Bulan)', 'Tempoh Waranti', 'warrantyMonths')
     );
@@ -998,8 +1005,10 @@ async function importPurchaseRows(
       };
       if (matchedAsset) updatePayload.assetId = matchedAsset.id;
       if (matchedCat) updatePayload.categoryId = matchedCat.id;
+      if (subcategory) updatePayload.subcategory = subcategory;
       if (supplier) updatePayload.supplier = supplier;
       if (paymentMethod) updatePayload.paymentMethod = paymentMethod;
+      if (paidByUserId) updatePayload.paidByUserId = paidByUserId;
       if (warrantyMonths !== undefined && warrantyMonths >= 0) {
         updatePayload.warrantyMonths = warrantyMonths;
       }
@@ -1027,8 +1036,10 @@ async function importPurchaseRows(
       };
       if (matchedAsset) payload.assetId = matchedAsset.id;
       if (matchedCat) payload.categoryId = matchedCat.id;
+      if (subcategory) payload.subcategory = subcategory;
       if (supplier) payload.supplier = supplier;
       if (paymentMethod) payload.paymentMethod = paymentMethod;
+      if (paidByUserId) payload.paidByUserId = paidByUserId;
       if (warrantyMonths !== undefined && warrantyMonths >= 0) {
         payload.warrantyMonths = warrantyMonths;
       }

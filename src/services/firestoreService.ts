@@ -193,7 +193,7 @@ export async function callAdminCreateUser(payload: {
     ? Array.from(new Set([...baseAdmins, uid])).slice(0, 10)
     : baseAdmins.slice(0, 10);
 
-  const memberCols = ['categories', 'assets', 'purchases', 'maintenance', 'usageLogs', 'reminders'] as const;
+  const memberCols = ['categories', 'assets', 'purchases', 'receipts', 'maintenance', 'usageLogs', 'reminders'] as const;
   const memberDocRefs: DocumentReference[] = [];
   for (const colName of memberCols) {
     const snap = await getDocs(
@@ -233,6 +233,7 @@ export async function callAdminCreateUser(payload: {
   ops.push((b) =>
     b.update(doc(db, 'families', familyId), {
       memberUids: arrayUnion(uid),
+      memberUserIds: arrayUnion(cleanUserId),
       updatedAt: serverTimestamp(),
     })
   );
@@ -377,8 +378,9 @@ export async function deleteUserProfileRecord(
     if (familySnap.exists()) {
       const fam = familySnap.data();
       const memberUids = (fam.memberUids || []).filter((id: string) => id !== targetUser.uid);
+      const memberUserIds = (fam.memberUserIds || []).filter((id: string) => id !== targetUser.userId);
       if (memberUids.length > 0) {
-        await updateDoc(familyRef, { memberUids, updatedAt: serverTimestamp() });
+        await updateDoc(familyRef, { memberUids, memberUserIds, updatedAt: serverTimestamp() });
       }
     }
 
@@ -472,6 +474,7 @@ export async function createFamilyAndInitialAdmin(params: {
     code: cleanFamilyCode || 'KELUARGA_01',
     ownerUid: params.uid,
     memberUids: [params.uid],
+    memberUserIds: [cleanUserId],
     currency: 'MYR',
     status: 'AKTIF',
     createdAt: serverTimestamp(),
@@ -877,21 +880,178 @@ export function subscribeFamilyUsers(
   );
 }
 
+export async function syncFamilyMemberUserIds(
+  family: Family,
+  users: UserProfile[]
+): Promise<void> {
+  const activeIds = Array.from(
+    new Set(
+      users
+        .filter((u) => u.status === 'AKTIF' && u.userId)
+        .map((u) => u.userId.trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 25);
+
+  const existingIds = family.memberUserIds || [];
+  const same =
+    activeIds.length === existingIds.length &&
+    activeIds.every((id) => existingIds.includes(id));
+  if (same || activeIds.length === 0) return;
+
+  try {
+    await updateDoc(doc(db, 'families', family.id), {
+      memberUserIds: activeIds,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-critical background sync
+  }
+}
+
 export async function updateUserRoleOrDetails(
   targetUser: UserProfile,
-  updates: { displayName: string; role: UserRole; status: RecordStatus; relation?: string; phone?: string },
+  updates: {
+    userId?: string;
+    displayName: string;
+    role: UserRole;
+    status: RecordStatus;
+    relation?: string;
+    phone?: string;
+    syncHistoricalPayerRecords?: boolean;
+  },
   actor: UserProfile
-): Promise<void> {
+): Promise<{ updatedRecordsCount: number }> {
   const path = `users/${targetUser.uid}`;
+  const isActorAdmin = actor.role === 'SUPER_ADMIN' || actor.role === 'FAMILY_ADMIN';
+  if (!isActorAdmin && actor.uid !== targetUser.uid) {
+    throw new Error('Hanya pentadbir keluarga dibenarkan menyunting maklumat pengguna lain.');
+  }
+
+  const oldUserId = targetUser.userId.trim();
+  const cleanUserId =
+    updates.userId !== undefined ? updates.userId.trim().toLowerCase() : oldUserId;
+
+  if (
+    !VALIDATION_LIMITS.userIdPattern.test(cleanUserId) ||
+    cleanUserId.length < 3 ||
+    cleanUserId.length > VALIDATION_LIMITS.userIdMax
+  ) {
+    throw new Error(
+      'ID Pengguna mesti mengandungi 3–32 aksara sah (huruf, nombor, _, ., -).'
+    );
+  }
+
+  const userIdChanged = cleanUserId.toLowerCase() !== oldUserId.toLowerCase();
+
   try {
-    await updateDoc(doc(db, 'users', targetUser.uid), {
+    let familyUsersDocs: UserProfile[] = [];
+    if (isActorAdmin) {
+      const existingUsersSnap = await getDocs(
+        query(
+          collection(db, 'users'),
+          where('familyId', '==', targetUser.familyId),
+          where('familyAdminUids', 'array-contains', actor.uid)
+        )
+      );
+      familyUsersDocs = existingUsersSnap.docs.map((d) => d.data() as UserProfile);
+      if (userIdChanged) {
+        const duplicate = familyUsersDocs.find(
+          (u) =>
+            u.uid !== targetUser.uid &&
+            !u.uid.startsWith('usr_') &&
+            u.userId.trim().toLowerCase() === cleanUserId
+        );
+        if (duplicate) {
+          throw new Error(
+            `ID Pengguna "${cleanUserId}" telah pun digunakan oleh ahli lain (${duplicate.displayName}).`
+          );
+        }
+      }
+    }
+
+    const updatePayload: Record<string, unknown> = {
       displayName: updates.displayName.trim().slice(0, VALIDATION_LIMITS.displayNameMax),
       role: updates.role,
       status: updates.status,
       relation: (updates.relation || '').trim().slice(0, 40),
       phone: (updates.phone || '').trim().slice(0, 24),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (updates.userId !== undefined && isActorAdmin) {
+      updatePayload.userId = cleanUserId;
+    }
+
+    await updateDoc(doc(db, 'users', targetUser.uid), updatePayload);
+
+    // Sync memberUserIds on family document when admin updates userId or status
+    if (isActorAdmin && (userIdChanged || updates.status !== targetUser.status)) {
+      try {
+        const nextActiveIds = Array.from(
+          new Set(
+            familyUsersDocs
+              .map((u) =>
+                u.uid === targetUser.uid
+                  ? { ...u, userId: cleanUserId, status: updates.status }
+                  : u
+              )
+              .filter((u) => u.status === 'AKTIF' && u.userId)
+              .map((u) => u.userId.trim())
+              .filter(Boolean)
+          )
+        ).slice(0, 25);
+
+        if (nextActiveIds.length > 0) {
+          await updateDoc(doc(db, 'families', targetUser.familyId), {
+            memberUserIds: nextActiveIds,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        // Non-critical family array sync
+      }
+    }
+
+    let updatedRecordsCount = 0;
+    if (isActorAdmin && userIdChanged && updates.syncHistoricalPayerRecords) {
+      const refsToUpdate: DocumentReference[] = [];
+
+      const [purchaseSnap, receiptSnap] = await Promise.all([
+        getDocs(
+          query(
+            collection(db, 'purchases'),
+            where('familyId', '==', targetUser.familyId),
+            where('memberUids', 'array-contains', actor.uid),
+            where('paidByUserId', '==', oldUserId)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'receipts'),
+            where('familyId', '==', targetUser.familyId),
+            where('memberUids', 'array-contains', actor.uid),
+            where('paidByUserId', '==', oldUserId)
+          )
+        ),
+      ]);
+
+      purchaseSnap.docs.forEach((d) => refsToUpdate.push(d.ref));
+      receiptSnap.docs.forEach((d) => refsToUpdate.push(d.ref));
+
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < refsToUpdate.length; i += CHUNK_SIZE) {
+        const chunk = refsToUpdate.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach((ref) => {
+          batch.update(ref, {
+            paidByUserId: cleanUserId,
+            updatedAt: serverTimestamp(),
+          });
+        });
+        await batch.commit();
+      }
+      updatedRecordsCount = refsToUpdate.length;
+    }
 
     await addDoc(collection(db, 'auditLogs'), {
       familyId: targetUser.familyId,
@@ -901,12 +1061,19 @@ export async function updateUserRoleOrDetails(
       action: 'KEMASKINI_PENGGUNA',
       targetCollection: 'users',
       targetId: targetUser.uid,
-      details: `Maklumat ${targetUser.userId} dikemas kini (${updates.role}, ${updates.status}).`,
+      details: userIdChanged
+        ? `Maklumat pengguna "${oldUserId}" ditukar kepada "${cleanUserId}" (${updates.role}, ${updates.status}${updatedRecordsCount > 0 ? `, ${updatedRecordsCount} rekod diselaraskan` : ''}).`
+        : `Maklumat ${cleanUserId} dikemas kini (${updates.role}, ${updates.status}).`,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
       createdBy: actor.uid,
     });
+
+    return { updatedRecordsCount };
   } catch (error) {
+    if (error instanceof Error && !error.message.startsWith('{')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

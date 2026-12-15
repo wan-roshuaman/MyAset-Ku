@@ -15,6 +15,7 @@ export interface Family {
   address?: string;
   ownerUid: string;
   memberUids: string[];
+  memberUserIds?: string[];
   currency: 'MYR';
   status: RecordStatus;
   createdAt?: Timestamp;
@@ -91,6 +92,7 @@ export interface Purchase {
   purchaseCode: string;
   assetId?: string;
   categoryId?: string;
+  subcategory?: string;
   itemName: string;
   purchaseDate: string;
   quantity: number;
@@ -98,10 +100,32 @@ export interface Purchase {
   totalPrice: number;
   supplier?: string;
   paymentMethod?: string;
+  paidByUserId?: string;
   warrantyMonths?: number;
   receiptNumber?: string;
   receiptUrl?: string;
   notes?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+  createdBy: string;
+}
+
+export interface ReceiptRecord {
+  id: string;
+  familyId: string;
+  memberUids: string[];
+  storeName: string;
+  receiptNumber?: string;
+  purchaseDate: string;
+  subtotal: number;
+  tax: number;
+  discount: number;
+  grandTotal: number;
+  paymentMethod?: string;
+  paidByUserId?: string;
+  receiptImageUrl?: string;
+  notes?: string;
+  status?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
   createdBy: string;

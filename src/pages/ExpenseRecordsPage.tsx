@@ -38,8 +38,8 @@ import * as XLSX from 'xlsx';
 import { SortableTh, toggleSort, type SortState } from '../components/SortableTh';
 import { useAuth } from '../contexts/AuthContext';
 import { subscribeCategories } from '../services/firestoreService';
-import { subscribePurchases } from '../services/transactionService';
-import type { Category, Purchase } from '../types';
+import { subscribePurchases, subscribeReceipts } from '../services/transactionService';
+import type { Category, Purchase, ReceiptRecord } from '../types';
 import { formatDateMY, formatRM, toISODate } from '../utils/formatters';
 
 type PurchaseSortKey = 'purchaseDate' | 'itemName' | 'supplier' | 'quantity' | 'totalPrice';
@@ -71,6 +71,9 @@ type PeriodFilter =
   'CUSTOM';
 
 interface CategoryCatalogItem extends Category {
+  itemsSubtotal: number;
+  taxAllocated: number;
+  discountAllocated: number;
   totalSpent: number;
   transactionCount: number;
   percentage: number;
@@ -78,9 +81,52 @@ interface CategoryCatalogItem extends Category {
   color: string;
 }
 
+type ExpenseFlashcardKey =
+  | 'TODAY'
+  | 'WEEK'
+  | 'MONTH'
+  | 'YEAR'
+  | 'ALL_TIME'
+  | 'HIGHEST_CAT'
+  | 'AVG'
+  | 'FILTERED_COUNT';
+
+interface MatchedReceiptEntry {
+  receipt: ReceiptRecord;
+  matchedPurchases: Purchase[];
+  itemsSubtotal: number;
+}
+
+interface ActualSpendMetrics {
+  itemsTotal: number;
+  taxTotal: number;
+  discountTotal: number;
+  netAdjustment: number;
+  actualTotal: number;
+  receiptDetails: Array<{
+    receipt: ReceiptRecord;
+    share: number;
+    taxAmount: number;
+    discountAmount: number;
+    itemsAmount: number;
+    matchedCount: number;
+  }>;
+}
+
+function getMondayOfWeek(date: Date): Date {
+  const d = new Date(date);
+  const day = d.getDay();
+  const diff = d.getDate() - day + (day === 0 ? -6 : 1);
+  d.setDate(diff);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
 export function ExpenseRecordsPage() {
   const { family, profile } = useAuth();
+  const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'FAMILY_ADMIN';
   const [purchases, setPurchases] = useState<Purchase[]>([]);
+  const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -92,8 +138,9 @@ export function ExpenseRecordsPage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
-  // Drilldown Modal for Category
+  // Drilldown Modals
   const [selectedCategoryModal, setSelectedCategoryModal] = useState<CategoryCatalogItem | null>(null);
+  const [flashcardModal, setFlashcardModal] = useState<ExpenseFlashcardKey | null>(null);
 
   // Table pagination & sorting
   const [tableSort, setTableSort] = useState<SortState<PurchaseSortKey>>({
@@ -114,11 +161,15 @@ export function ExpenseRecordsPage() {
       setPurchases(items || []);
       setLoading(false);
     });
+    const unsubReceipts = subscribeReceipts(family.id, profile.uid, (items) => {
+      setReceipts(items || []);
+    });
     const unsubCats = subscribeCategories(family.id, profile.uid, (cats) => {
       setCategories(cats || []);
     });
     return () => {
       unsubPurchases();
+      unsubReceipts();
       unsubCats();
     };
   }, [family, profile, refreshTick]);
@@ -174,6 +225,112 @@ export function ExpenseRecordsPage() {
     return true;
   };
 
+  // Padankan resit aktif dengan item pembelian supaya cukai & diskaun resit hanya dikira bagi pembelian aktif
+  const matchedReceiptEntries = useMemo<MatchedReceiptEntry[]>(() => {
+    const safePurchases = purchases || [];
+    const safeReceipts = [...(receipts || [])].sort((a, b) => {
+      const cmp = (b.purchaseDate || '').localeCompare(a.purchaseDate || '');
+      if (cmp !== 0) return cmp;
+      return (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0);
+    });
+
+    const claimedIds = new Set<string>();
+    const result: MatchedReceiptEntry[] = [];
+
+    for (const r of safeReceipts) {
+      if (!r) continue;
+      let matched: Purchase[] = [];
+      const rImg = (r.receiptImageUrl || '').trim();
+      const rNum = (r.receiptNumber || '').trim();
+      const rStore = (r.storeName || '').trim().toLowerCase();
+
+      if (rImg) {
+        matched = safePurchases.filter(
+          (p) =>
+            p &&
+            !claimedIds.has(p.id) &&
+            (p.receiptUrl || '').trim() === rImg &&
+            (p.purchaseDate || '') === (r.purchaseDate || '')
+        );
+      }
+      if (matched.length === 0 && rNum) {
+        matched = safePurchases.filter(
+          (p) =>
+            p &&
+            !claimedIds.has(p.id) &&
+            (p.receiptNumber || '').trim() === rNum &&
+            (p.purchaseDate || '') === (r.purchaseDate || '')
+        );
+      }
+      if (matched.length === 0 && rStore) {
+        matched = safePurchases.filter(
+          (p) =>
+            p &&
+            !claimedIds.has(p.id) &&
+            (p.purchaseDate || '') === (r.purchaseDate || '') &&
+            (p.supplier || '').trim().toLowerCase() === rStore &&
+            (p.notes || '').toLowerCase().includes('resit pintar')
+        );
+      }
+
+      if (matched.length > 0) {
+        matched.forEach((p) => claimedIds.add(p.id));
+        const itemsSubtotal = matched.reduce((s, p) => s + (p.totalPrice || 0), 0);
+        result.push({ receipt: r, matchedPurchases: matched, itemsSubtotal });
+      }
+    }
+
+    return result;
+  }, [purchases, receipts]);
+
+  const computeActualMetrics = useMemo(() => {
+    return (targetPurchases: Purchase[], applyTax = true): ActualSpendMetrics => {
+      const itemsTotal = targetPurchases.reduce((s, p) => s + (p.totalPrice || 0), 0);
+      let taxTotal = 0;
+      let discountTotal = 0;
+      const receiptDetails: ActualSpendMetrics['receiptDetails'] = [];
+
+      if (applyTax && targetPurchases.length > 0) {
+        const targetIdSet = new Set(targetPurchases.map((p) => p.id));
+        for (const entry of matchedReceiptEntries) {
+          const matchedInTarget = entry.matchedPurchases.filter((p) => targetIdSet.has(p.id));
+          if (matchedInTarget.length === 0) continue;
+
+          const itemsAmount = matchedInTarget.reduce((s, p) => s + (p.totalPrice || 0), 0);
+          const share =
+            entry.itemsSubtotal > 0
+              ? itemsAmount / entry.itemsSubtotal
+              : matchedInTarget.length / entry.matchedPurchases.length;
+          const taxAmount = (entry.receipt.tax || 0) * share;
+          const discountAmount = (entry.receipt.discount || 0) * share;
+
+          taxTotal += taxAmount;
+          discountTotal += discountAmount;
+
+          receiptDetails.push({
+            receipt: entry.receipt,
+            share,
+            taxAmount,
+            discountAmount,
+            itemsAmount,
+            matchedCount: matchedInTarget.length,
+          });
+        }
+      }
+
+      const netAdjustment = taxTotal - discountTotal;
+      const actualTotal = Math.max(0, itemsTotal + netAdjustment);
+      return {
+        itemsTotal,
+        taxTotal,
+        discountTotal,
+        netAdjustment,
+        actualTotal,
+        receiptDetails,
+      };
+    };
+  }, [matchedReceiptEntries]);
+
   const filteredPurchases = useMemo(() => {
     const q = (searchTerm || '').trim().toLowerCase();
     return (purchases || []).filter((p) => {
@@ -201,6 +358,11 @@ export function ExpenseRecordsPage() {
     });
   }, [purchases, periodFilter, categoryFilter, sourceFilter, searchTerm, startDate, endDate, categories]);
 
+  const filteredMetrics = useMemo(
+    () => computeActualMetrics(filteredPurchases, sourceFilter !== 'MANUAL'),
+    [computeActualMetrics, filteredPurchases, sourceFilter]
+  );
+
   const kpiData = useMemo(() => {
     const now = new Date();
     const todayIso = toISODate(now);
@@ -209,73 +371,103 @@ export function ExpenseRecordsPage() {
 
     const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     const prevMonthKey = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
-
     const prevYearKey = String(now.getFullYear() - 1);
 
     const safePurchases = purchases || [];
 
-    const todayTotal = safePurchases
-      .filter((p) => p && (p.purchaseDate || '') === todayIso)
-      .reduce((s, p) => s + (p.totalPrice || 0), 0);
+    const todayPurchases = safePurchases.filter((p) => p && (p.purchaseDate || '') === todayIso);
+    const todayMetrics = computeActualMetrics(todayPurchases, true);
 
     const monthPurchases = safePurchases.filter((p) => p && (p.purchaseDate || '').startsWith(curMonthKey));
-    const monthTotal = monthPurchases.reduce((s, p) => s + (p.totalPrice || 0), 0);
+    const monthMetrics = computeActualMetrics(monthPurchases, true);
 
     const prevMonthPurchases = safePurchases.filter((p) => p && (p.purchaseDate || '').startsWith(prevMonthKey));
-    const prevMonthTotal = prevMonthPurchases.reduce((s, p) => s + (p.totalPrice || 0), 0);
-    const monthChangePct = prevMonthTotal === 0 ? 0 : ((monthTotal - prevMonthTotal) / prevMonthTotal) * 100;
+    const prevMonthMetrics = computeActualMetrics(prevMonthPurchases, true);
+    const monthChangePct =
+      prevMonthMetrics.actualTotal === 0
+        ? 0
+        : ((monthMetrics.actualTotal - prevMonthMetrics.actualTotal) / prevMonthMetrics.actualTotal) * 100;
 
     const yearPurchases = safePurchases.filter((p) => p && (p.purchaseDate || '').startsWith(curYearKey));
-    const yearTotal = yearPurchases.reduce((s, p) => s + (p.totalPrice || 0), 0);
+    const yearMetrics = computeActualMetrics(yearPurchases, true);
 
     const prevYearPurchases = safePurchases.filter((p) => p && (p.purchaseDate || '').startsWith(prevYearKey));
-    const prevYearTotal = prevYearPurchases.reduce((s, p) => s + (p.totalPrice || 0), 0);
-    const yearChangePct = prevYearTotal === 0 ? 0 : ((yearTotal - prevYearTotal) / prevYearTotal) * 100;
+    const prevYearMetrics = computeActualMetrics(prevYearPurchases, true);
+    const yearChangePct =
+      prevYearMetrics.actualTotal === 0
+        ? 0
+        : ((yearMetrics.actualTotal - prevYearMetrics.actualTotal) / prevYearMetrics.actualTotal) * 100;
 
-    const allTimeTotal = safePurchases.reduce((s, p) => s + (p.totalPrice || 0), 0);
+    const allTimeMetrics = computeActualMetrics(safePurchases, true);
 
-    const catSumMap = new Map<string, number>();
+    // Kategori tertinggi (termasuk cukai resit berkadaran)
+    const catItemsMap = new Map<string, Purchase[]>();
     safePurchases.forEach((p) => {
       if (!p) return;
       const cName = resolveCategoryName(p);
-      catSumMap.set(cName, (catSumMap.get(cName) || 0) + (p.totalPrice || 0));
+      const list = catItemsMap.get(cName) || [];
+      list.push(p);
+      catItemsMap.set(cName, list);
     });
 
     let highestCatName = 'Tiada';
     let highestCatAmount = 0;
-    catSumMap.forEach((amt, name) => {
-      if (amt > highestCatAmount) {
-        highestCatAmount = amt;
+    let highestCatItems: Purchase[] = [];
+    let highestCatMetrics: ActualSpendMetrics = computeActualMetrics([], false);
+    const allTimeCatRanking: Array<{ name: string; count: number; metrics: ActualSpendMetrics }> = [];
+
+    catItemsMap.forEach((items, name) => {
+      const m = computeActualMetrics(items, true);
+      allTimeCatRanking.push({ name, count: items.length, metrics: m });
+      if (m.actualTotal > highestCatAmount) {
+        highestCatAmount = m.actualTotal;
         highestCatName = name;
+        highestCatItems = items;
+        highestCatMetrics = m;
       }
     });
+    allTimeCatRanking.sort((a, b) => b.metrics.actualTotal - a.metrics.actualTotal);
 
-    const avgTransaction = safePurchases.length > 0 ? allTimeTotal / safePurchases.length : 0;
-    const monthlyAvg = yearTotal / Math.max(1, new Date().getMonth() + 1);
+    const avgTransaction = safePurchases.length > 0 ? allTimeMetrics.actualTotal / safePurchases.length : 0;
+    const monthlyAvg = yearMetrics.actualTotal / Math.max(1, new Date().getMonth() + 1);
 
     return {
-      todayTotal,
-      todayCount: safePurchases.filter((p) => p && (p.purchaseDate || '') === todayIso).length,
-      monthTotal,
+      todayPurchases,
+      todayMetrics,
+      todayTotal: todayMetrics.actualTotal,
+      todayCount: todayPurchases.length,
+      monthPurchases,
+      monthMetrics,
+      monthTotal: monthMetrics.actualTotal,
+      prevMonthTotal: prevMonthMetrics.actualTotal,
       monthChangePct,
-      yearTotal,
+      yearPurchases,
+      yearMetrics,
+      yearTotal: yearMetrics.actualTotal,
+      prevYearTotal: prevYearMetrics.actualTotal,
       yearChangePct,
-      allTimeTotal,
+      allTimePurchases: safePurchases,
+      allTimeMetrics,
+      allTimeTotal: allTimeMetrics.actualTotal,
       allTimeCount: safePurchases.length,
       highestCatName,
       highestCatAmount,
+      highestCatItems,
+      highestCatMetrics,
+      allTimeCatRanking,
       avgTransaction,
       monthlyAvg,
     };
-  }, [purchases, categories]);
+  }, [purchases, categories, computeActualMetrics]);
 
   const categoryCatalog: CategoryCatalogItem[] = useMemo(() => {
-    const totalAll = filteredPurchases.reduce((s, p) => s + (p.totalPrice || 0), 0) || 1;
-    const map = new Map<string, { total: number; count: number; items: Purchase[] }>();
+    const applyTax = sourceFilter !== 'MANUAL';
+    const totalAll = filteredMetrics.actualTotal || 1;
+    const map = new Map<string, Purchase[]>();
 
     (categories || []).forEach((cat) => {
       if (cat && cat.name) {
-        map.set(cat.name, { total: 0, count: 0, items: [] });
+        map.set(cat.name, []);
       }
     });
 
@@ -283,60 +475,68 @@ export function ExpenseRecordsPage() {
       if (!p) return;
       const cName = resolveCategoryName(p);
       if (!map.has(cName)) {
-        map.set(cName, { total: 0, count: 0, items: [] });
+        map.set(cName, []);
       }
-      const entry = map.get(cName)!;
-      entry.total += p.totalPrice || 0;
-      entry.count += 1;
-      entry.items.push(p);
+      map.get(cName)!.push(p);
     });
 
-    return (categories || []).map((cat, idx) => {
-      const data = map.get(cat.name) || { total: 0, count: 0, items: [] };
-      const pct = (data.total / totalAll) * 100;
-      return {
-        ...cat,
-        totalSpent: data.total,
-        transactionCount: data.count,
-        percentage: Number(pct.toFixed(1)),
-        items: data.items,
-        color: CATEGORY_COLORS[idx % CATEGORY_COLORS.length],
-      };
-    }).sort((a, b) => b.totalSpent - a.totalSpent);
-  }, [categories, filteredPurchases]);
+    return (categories || [])
+      .map((cat, idx) => {
+        const items = map.get(cat.name) || [];
+        const metrics = computeActualMetrics(items, applyTax);
+        const pct = (metrics.actualTotal / totalAll) * 100;
+        return {
+          ...cat,
+          itemsSubtotal: metrics.itemsTotal,
+          taxAllocated: metrics.taxTotal,
+          discountAllocated: metrics.discountTotal,
+          totalSpent: metrics.actualTotal,
+          transactionCount: items.length,
+          percentage: Number(pct.toFixed(1)),
+          items,
+          color: CATEGORY_COLORS[idx % CATEGORY_COLORS.length],
+        };
+      })
+      .sort((a, b) => b.totalSpent - a.totalSpent);
+  }, [categories, filteredPurchases, filteredMetrics.actualTotal, computeActualMetrics, sourceFilter]);
 
   const chartData = useMemo(() => {
     return categoryCatalog
       .filter((c) => c.totalSpent > 0)
       .map((c) => ({
         name: c.name,
-        value: c.totalSpent,
+        value: Number(c.totalSpent.toFixed(2)),
         count: c.transactionCount,
         color: c.color,
       }));
   }, [categoryCatalog]);
 
   const trendChartData = useMemo(() => {
-    const dateMap = new Map<string, number>();
+    const applyTax = sourceFilter !== 'MANUAL';
+    const dateGroups = new Map<string, Purchase[]>();
     filteredPurchases.forEach((p) => {
       if (!p) return;
       const d = p.purchaseDate || 'Lain-lain';
-      dateMap.set(d, (dateMap.get(d) || 0) + (p.totalPrice || 0));
+      const list = dateGroups.get(d) || [];
+      list.push(p);
+      dateGroups.set(d, list);
     });
 
     let runningTotal = 0;
-    return Array.from(dateMap.entries())
+    return Array.from(dateGroups.entries())
       .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([date, amount]) => {
+      .map(([date, dayItems]) => {
+        const dayMetrics = computeActualMetrics(dayItems, applyTax);
+        const amount = Number(dayMetrics.actualTotal.toFixed(2));
         runningTotal += amount;
         return {
           date: formatDateMY(date),
           rawDate: date,
           amount,
-          cumulative: runningTotal,
+          cumulative: Number(runningTotal.toFixed(2)),
         };
       });
-  }, [filteredPurchases]);
+  }, [filteredPurchases, computeActualMetrics, sourceFilter]);
 
   const sortedPurchases = useMemo(() => {
     const dir = tableSort.dir === 'asc' ? 1 : -1;
@@ -373,77 +573,57 @@ export function ExpenseRecordsPage() {
     const curYear = now.getFullYear();
     const safePurchases = purchases || [];
 
-    const getWeekRange = (date: Date) => {
-      const d = new Date(date);
-      const day = d.getDay();
-      const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-      const monday = new Date(d.setDate(diff));
-      monday.setHours(0, 0, 0, 0);
-      const sunday = new Date(monday);
-      sunday.setDate(monday.getDate() + 6);
-      sunday.setHours(23, 59, 59, 999);
-      return { monday, sunday };
-    };
+    const curMon = getMondayOfWeek(now);
+    const curSun = new Date(curMon);
+    curSun.setDate(curMon.getDate() + 6);
+    curSun.setHours(23, 59, 59, 999);
 
-    const { monday: curMon, sunday: curSun } = getWeekRange(now);
     const prevMon = new Date(curMon);
     prevMon.setDate(prevMon.getDate() - 7);
     const prevSun = new Date(curSun);
     prevSun.setDate(prevSun.getDate() - 7);
 
-    const curWeekTotal = safePurchases
-      .filter((p) => {
-        if (!p || !p.purchaseDate) return false;
-        const d = new Date(p.purchaseDate);
-        return d >= curMon && d <= curSun;
-      })
-      .reduce((s, p) => s + (p.totalPrice || 0), 0);
+    const curWeekPurchases = safePurchases.filter((p) => {
+      if (!p || !p.purchaseDate) return false;
+      const d = new Date(p.purchaseDate);
+      return d >= curMon && d <= curSun;
+    });
+    const curWeekMetrics = computeActualMetrics(curWeekPurchases, true);
 
-    const prevWeekTotal = safePurchases
-      .filter((p) => {
-        if (!p || !p.purchaseDate) return false;
-        const d = new Date(p.purchaseDate);
-        return d >= prevMon && d <= prevSun;
-      })
-      .reduce((s, p) => s + (p.totalPrice || 0), 0);
+    const prevWeekPurchases = safePurchases.filter((p) => {
+      if (!p || !p.purchaseDate) return false;
+      const d = new Date(p.purchaseDate);
+      return d >= prevMon && d <= prevSun;
+    });
+    const prevWeekMetrics = computeActualMetrics(prevWeekPurchases, true);
 
-    const weekDiff = curWeekTotal - prevWeekTotal;
-    const weekPct = prevWeekTotal === 0 ? 0 : (weekDiff / prevWeekTotal) * 100;
+    const weekDiff = curWeekMetrics.actualTotal - prevWeekMetrics.actualTotal;
+    const weekPct =
+      prevWeekMetrics.actualTotal === 0 ? 0 : (weekDiff / prevWeekMetrics.actualTotal) * 100;
 
     const curMonthKey = `${curYear}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     const prevMonthDate = new Date(curYear, now.getMonth() - 1, 1);
     const prevMonthKey = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
 
-    const curMonthTotal = safePurchases
-      .filter((p) => p && (p.purchaseDate || '').startsWith(curMonthKey))
-      .reduce((s, p) => s + (p.totalPrice || 0), 0);
-
-    const prevMonthTotal = safePurchases
-      .filter((p) => p && (p.purchaseDate || '').startsWith(prevMonthKey))
-      .reduce((s, p) => s + (p.totalPrice || 0), 0);
-
+    const curMonthTotal = kpiData.monthTotal;
+    const prevMonthTotal = kpiData.prevMonthTotal;
     const monthDiff = curMonthTotal - prevMonthTotal;
     const monthPct = prevMonthTotal === 0 ? 0 : (monthDiff / prevMonthTotal) * 100;
 
-    const curYearKey = String(curYear);
-    const prevYearKey = String(curYear - 1);
-
-    const curYearTotal = safePurchases
-      .filter((p) => p && (p.purchaseDate || '').startsWith(curYearKey))
-      .reduce((s, p) => s + (p.totalPrice || 0), 0);
-
-    const prevYearTotal = safePurchases
-      .filter((p) => p && (p.purchaseDate || '').startsWith(prevYearKey))
-      .reduce((s, p) => s + (p.totalPrice || 0), 0);
-
+    const curYearTotal = kpiData.yearTotal;
+    const prevYearTotal = kpiData.prevYearTotal;
     const yearDiff = curYearTotal - prevYearTotal;
     const yearPct = prevYearTotal === 0 ? 0 : (yearDiff / prevYearTotal) * 100;
 
     return {
-      curWeekTotal,
-      prevWeekTotal,
+      curWeekPurchases,
+      curWeekMetrics,
+      curWeekTotal: curWeekMetrics.actualTotal,
+      prevWeekTotal: prevWeekMetrics.actualTotal,
       weekDiff,
       weekPct,
+      curMonthKey,
+      prevMonthKey,
       curMonthTotal,
       prevMonthTotal,
       monthDiff,
@@ -453,20 +633,25 @@ export function ExpenseRecordsPage() {
       yearDiff,
       yearPct,
     };
-  }, [purchases]);
+  }, [purchases, computeActualMetrics, kpiData]);
 
   const handleExportExcel = () => {
+    if (!isAdmin) return;
     const wb = XLSX.utils.book_new();
 
     const summaryData = [
-      ['MyAset-Ku - Laporan Rekod Perbelanjaan'],
+      ['MyAset-Ku - Laporan Rekod Perbelanjaan (Termasuk Cukai Resit)'],
       ['Tarikh Eksport:', new Date().toLocaleDateString('ms-MY')],
       [],
-      ['Metrik', 'Nilai (RM)'],
+      ['Metrik', 'Nilai Sebenar (RM)'],
       ['Jumlah Hari Ini', kpiData.todayTotal],
+      ['Jumlah Minggu Ini', comparisonStats.curWeekTotal],
       ['Jumlah Bulan Ini', kpiData.monthTotal],
       ['Jumlah Tahun Ini', kpiData.yearTotal],
-      ['Jumlah Keseluruhan', kpiData.allTimeTotal],
+      ['Jumlah Keseluruhan (Barangan)', kpiData.allTimeMetrics.itemsTotal],
+      ['Jumlah Cukai Resit (+)', kpiData.allTimeMetrics.taxTotal],
+      ['Jumlah Diskaun Resit (-)', kpiData.allTimeMetrics.discountTotal],
+      ['Jumlah Keseluruhan Sebenar', kpiData.allTimeTotal],
       ['Purata Bulanan', kpiData.monthlyAvg],
       ['Kategori Tertinggi', `${kpiData.highestCatName} (${formatRM(kpiData.highestCatAmount)})`],
       ['Jumlah Transaksi', kpiData.allTimeCount],
@@ -475,14 +660,22 @@ export function ExpenseRecordsPage() {
     XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan');
 
     const catData = [
-      ['Kategori', 'Jumlah Perbelanjaan (RM)', 'Bilangan Transaksi', 'Peratus (%)'],
-      ...categoryCatalog.map((c) => [c.name, c.totalSpent, c.transactionCount, c.percentage]),
+      ['Kategori', 'Harga Barangan (RM)', 'Cukai Resit Berkadaran (RM)', 'Diskaun (RM)', 'Jumlah Sebenar (RM)', 'Bilangan Transaksi', 'Peratus (%)'],
+      ...categoryCatalog.map((c) => [
+        c.name,
+        c.itemsSubtotal,
+        Number(c.taxAllocated.toFixed(2)),
+        Number(c.discountAllocated.toFixed(2)),
+        Number(c.totalSpent.toFixed(2)),
+        c.transactionCount,
+        c.percentage,
+      ]),
     ];
     const wsCat = XLSX.utils.aoa_to_sheet(catData);
     XLSX.utils.book_append_sheet(wb, wsCat, 'Kategori');
 
     const txnData = [
-      ['Bil', 'Tarikh', 'Kod', 'Nama Barang', 'Kategori', 'Pembekal', 'Kuantiti', 'Harga Seunit (RM)', 'Jumlah (RM)', 'Sumber'],
+      ['Bil', 'Tarikh', 'Kod', 'Nama Barang', 'Kategori', 'Pembekal', 'Kuantiti', 'Harga Seunit (RM)', 'Jumlah Item (RM)', 'Sumber'],
       ...filteredPurchases.map((p, i) => [
         i + 1,
         p.purchaseDate || '',
@@ -525,14 +718,16 @@ export function ExpenseRecordsPage() {
             <RefreshCw className={`w-4 h-4 text-slate-500 ${loading ? 'animate-spin' : ''}`} />
             <span>Muat Semula</span>
           </button>
-          <button
-            type="button"
-            onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm min-h-[44px]"
-          >
-            <Download className="w-4 h-4" />
-            <span>Eksport Excel</span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm min-h-[44px]"
+            >
+              <Download className="w-4 h-4" />
+              <span>Eksport Excel</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -620,126 +815,202 @@ export function ExpenseRecordsPage() {
         )}
       </div>
 
-      {/* Flashcard / KPI Cards (8 Cards) */}
+      {/* Flashcard / KPI Cards (8 Cards - Clickable for Detailed Breakdown) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-5 shadow-sm space-y-2">
-          <div className="flex items-center justify-between text-blue-100 text-xs font-semibold">
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('TODAY')}
+          className="text-left bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl p-5 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between space-y-2"
+        >
+          <div className="flex items-center justify-between text-blue-100 text-xs font-semibold w-full">
             <span>PERBELANJAAN HARI INI</span>
             <Calendar className="w-4 h-4 opacity-80" />
           </div>
           <div className="font-mono text-2xl font-bold tracking-tight tabular-nums">
             {formatRM(kpiData.todayTotal)}
           </div>
-          <div className="text-[11px] text-blue-200">
-            {kpiData.todayCount} transaksi direkodkan hari ini
+          <div className="text-[11px] text-blue-100/90 space-y-0.5">
+            <div>{kpiData.todayCount} transaksi direkodkan hari ini</div>
+            {kpiData.todayMetrics.taxTotal > 0 && (
+              <div className="text-blue-100 font-medium">
+                Termasuk cukai resit {formatRM(kpiData.todayMetrics.taxTotal)}
+              </div>
+            )}
+            <div className="text-blue-200 font-semibold pt-0.5">Klik untuk perincian →</div>
           </div>
-        </div>
+        </button>
 
-        <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-5 shadow-sm space-y-2">
-          <div className="flex items-center justify-between text-emerald-100 text-xs font-semibold">
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('WEEK')}
+          className="text-left bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-5 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between space-y-2"
+        >
+          <div className="flex items-center justify-between text-emerald-100 text-xs font-semibold w-full">
             <span>PERBELANJAAN MINGGU INI</span>
             <TrendingUp className="w-4 h-4 opacity-80" />
           </div>
           <div className="font-mono text-2xl font-bold tracking-tight tabular-nums">
             {formatRM(comparisonStats.curWeekTotal)}
           </div>
-          <div className="text-[11px] text-emerald-200 flex items-center gap-1">
-            {comparisonStats.weekPct >= 0 ? (
-              <span className="inline-flex items-center text-emerald-100 font-semibold"><ArrowUpRight className="w-3.5 h-3.5" /> +{comparisonStats.weekPct.toFixed(1)}%</span>
-            ) : (
-              <span className="inline-flex items-center text-emerald-100 font-semibold"><ArrowDownRight className="w-3.5 h-3.5" /> {comparisonStats.weekPct.toFixed(1)}%</span>
+          <div className="text-[11px] text-emerald-100/90 space-y-0.5">
+            <div className="flex items-center gap-1">
+              {comparisonStats.weekPct >= 0 ? (
+                <span className="inline-flex items-center text-emerald-100 font-semibold"><ArrowUpRight className="w-3.5 h-3.5" /> +{comparisonStats.weekPct.toFixed(1)}%</span>
+              ) : (
+                <span className="inline-flex items-center text-emerald-100 font-semibold"><ArrowDownRight className="w-3.5 h-3.5" /> {comparisonStats.weekPct.toFixed(1)}%</span>
+              )}
+              <span>vs minggu lalu</span>
+            </div>
+            {comparisonStats.curWeekMetrics.taxTotal > 0 && (
+              <div className="text-emerald-100 font-medium">
+                Termasuk cukai resit {formatRM(comparisonStats.curWeekMetrics.taxTotal)}
+              </div>
             )}
-            <span>vs minggu lalu</span>
+            <div className="text-emerald-200 font-semibold pt-0.5">Klik untuk perincian →</div>
           </div>
-        </div>
+        </button>
 
-        <div className="bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-5 shadow-sm space-y-2">
-          <div className="flex items-center justify-between text-purple-100 text-xs font-semibold">
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('MONTH')}
+          className="text-left bg-gradient-to-br from-purple-600 to-indigo-800 text-white rounded-2xl p-5 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between space-y-2"
+        >
+          <div className="flex items-center justify-between text-purple-100 text-xs font-semibold w-full">
             <span>PERBELANJAAN BULAN INI</span>
             <BarChart3 className="w-4 h-4 opacity-80" />
           </div>
           <div className="font-mono text-2xl font-bold tracking-tight tabular-nums">
             {formatRM(kpiData.monthTotal)}
           </div>
-          <div className="text-[11px] text-purple-200 flex items-center gap-1">
-            {kpiData.monthChangePct >= 0 ? (
-              <span className="inline-flex items-center text-purple-100 font-semibold"><ArrowUpRight className="w-3.5 h-3.5" /> +{kpiData.monthChangePct.toFixed(1)}%</span>
-            ) : (
-              <span className="inline-flex items-center text-purple-100 font-semibold"><ArrowDownRight className="w-3.5 h-3.5" /> {kpiData.monthChangePct.toFixed(1)}%</span>
+          <div className="text-[11px] text-purple-100/90 space-y-0.5">
+            <div className="flex items-center gap-1">
+              {kpiData.monthChangePct >= 0 ? (
+                <span className="inline-flex items-center text-purple-100 font-semibold"><ArrowUpRight className="w-3.5 h-3.5" /> +{kpiData.monthChangePct.toFixed(1)}%</span>
+              ) : (
+                <span className="inline-flex items-center text-purple-100 font-semibold"><ArrowDownRight className="w-3.5 h-3.5" /> {kpiData.monthChangePct.toFixed(1)}%</span>
+              )}
+              <span>vs bulan lalu</span>
+            </div>
+            {kpiData.monthMetrics.taxTotal > 0 && (
+              <div className="text-purple-100 font-medium">
+                Termasuk cukai resit {formatRM(kpiData.monthMetrics.taxTotal)}
+              </div>
             )}
-            <span>vs bulan lalu</span>
+            <div className="text-purple-200 font-semibold pt-0.5">Klik untuk perincian →</div>
           </div>
-        </div>
+        </button>
 
-        <div className="bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl p-5 shadow-sm space-y-2">
-          <div className="flex items-center justify-between text-amber-100 text-xs font-semibold">
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('YEAR')}
+          className="text-left bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl p-5 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between space-y-2"
+        >
+          <div className="flex items-center justify-between text-amber-100 text-xs font-semibold w-full">
             <span>PERBELANJAAN TAHUN INI</span>
             <Layers className="w-4 h-4 opacity-80" />
           </div>
           <div className="font-mono text-2xl font-bold tracking-tight tabular-nums">
             {formatRM(kpiData.yearTotal)}
           </div>
-          <div className="text-[11px] text-amber-100 flex items-center gap-1">
-            {kpiData.yearChangePct >= 0 ? (
-              <span className="inline-flex items-center font-semibold"><ArrowUpRight className="w-3.5 h-3.5" /> +{kpiData.yearChangePct.toFixed(1)}%</span>
-            ) : (
-              <span className="inline-flex items-center font-semibold"><ArrowDownRight className="w-3.5 h-3.5" /> {kpiData.yearChangePct.toFixed(1)}%</span>
+          <div className="text-[11px] text-amber-100 space-y-0.5">
+            <div className="flex items-center gap-1">
+              {kpiData.yearChangePct >= 0 ? (
+                <span className="inline-flex items-center font-semibold"><ArrowUpRight className="w-3.5 h-3.5" /> +{kpiData.yearChangePct.toFixed(1)}%</span>
+              ) : (
+                <span className="inline-flex items-center font-semibold"><ArrowDownRight className="w-3.5 h-3.5" /> {kpiData.yearChangePct.toFixed(1)}%</span>
+              )}
+              <span>vs tahun lalu</span>
+            </div>
+            {kpiData.yearMetrics.taxTotal > 0 && (
+              <div className="font-medium">
+                Termasuk cukai resit {formatRM(kpiData.yearMetrics.taxTotal)}
+              </div>
             )}
-            <span>vs tahun lalu</span>
+            <div className="text-amber-50 font-semibold pt-0.5">Klik untuk perincian →</div>
           </div>
-        </div>
+        </button>
 
-        <div className="bg-gradient-to-br from-teal-600 to-cyan-800 text-white rounded-2xl p-5 shadow-sm space-y-2">
-          <div className="flex items-center justify-between text-teal-100 text-xs font-semibold">
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('ALL_TIME')}
+          className="text-left bg-gradient-to-br from-teal-600 to-cyan-800 text-white rounded-2xl p-5 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between space-y-2"
+        >
+          <div className="flex items-center justify-between text-teal-100 text-xs font-semibold w-full">
             <span>JUMLAH KESELURUHAN</span>
             <ShoppingBag className="w-4 h-4 opacity-80" />
           </div>
           <div className="font-mono text-2xl font-bold tracking-tight tabular-nums">
             {formatRM(kpiData.allTimeTotal)}
           </div>
-          <div className="text-[11px] text-teal-200">
-            {kpiData.allTimeCount} keseluruhan transaksi diluluskan
+          <div className="text-[11px] text-teal-100/90 space-y-0.5">
+            <div>{kpiData.allTimeCount} keseluruhan transaksi diluluskan</div>
+            {kpiData.allTimeMetrics.taxTotal > 0 && (
+              <div className="font-medium">
+                Termasuk cukai resit {formatRM(kpiData.allTimeMetrics.taxTotal)}
+              </div>
+            )}
+            <div className="text-teal-200 font-semibold pt-0.5">Klik untuk perincian →</div>
           </div>
-        </div>
+        </button>
 
-        <div className="bg-gradient-to-br from-rose-600 to-pink-700 text-white rounded-2xl p-5 shadow-sm space-y-2">
-          <div className="flex items-center justify-between text-rose-100 text-xs font-semibold">
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('HIGHEST_CAT')}
+          className="text-left bg-gradient-to-br from-rose-600 to-pink-700 text-white rounded-2xl p-5 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between space-y-2"
+        >
+          <div className="flex items-center justify-between text-rose-100 text-xs font-semibold w-full">
             <span>KATEGORI TERTINGGI</span>
             <TrendingUp className="w-4 h-4 opacity-80" />
           </div>
-          <div className="font-display text-lg font-bold tracking-tight truncate">
+          <div className="font-display text-lg font-bold tracking-tight truncate w-full">
             {kpiData.highestCatName}
           </div>
-          <div className="font-mono text-xs font-semibold text-rose-100 tabular-nums">
-            {formatRM(kpiData.highestCatAmount)}
+          <div className="text-[11px] text-rose-100 space-y-0.5">
+            <div className="font-mono text-xs font-semibold tabular-nums">
+              {formatRM(kpiData.highestCatAmount)}
+            </div>
+            <div className="text-rose-200 font-semibold pt-0.5">Klik untuk perincian →</div>
           </div>
-        </div>
+        </button>
 
-        <div className="bg-gradient-to-br from-violet-600 to-purple-800 text-white rounded-2xl p-5 shadow-sm space-y-2">
-          <div className="flex items-center justify-between text-violet-100 text-xs font-semibold">
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('AVG')}
+          className="text-left bg-gradient-to-br from-violet-600 to-purple-800 text-white rounded-2xl p-5 shadow-sm hover:shadow-md hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between space-y-2"
+        >
+          <div className="flex items-center justify-between text-violet-100 text-xs font-semibold w-full">
             <span>PURATA PERBELANJAAN</span>
             <PieIcon className="w-4 h-4 opacity-80" />
           </div>
           <div className="font-mono text-xl font-bold tracking-tight tabular-nums">
             {formatRM(kpiData.monthlyAvg)} <span className="text-xs font-normal">/bulan</span>
           </div>
-          <div className="text-[11px] text-violet-200">
-            Purata {formatRM(kpiData.avgTransaction)} setiap transaksi
+          <div className="text-[11px] text-violet-100/90 space-y-0.5">
+            <div>Purata {formatRM(kpiData.avgTransaction)} setiap transaksi</div>
+            <div className="text-violet-200 font-semibold pt-0.5">Klik untuk perincian →</div>
           </div>
-        </div>
+        </button>
 
-        <div className="bg-gradient-to-br from-slate-700 to-slate-900 text-white rounded-2xl p-5 shadow-sm space-y-2">
-          <div className="flex items-center justify-between text-slate-300 text-xs font-semibold">
-            <span>BILANGAN TRANSAKSI</span>
+        <button
+          type="button"
+          onClick={() => setFlashcardModal('FILTERED_COUNT')}
+          className="text-left bg-gradient-to-br from-slate-700 to-slate-900 text-white rounded-2xl p-5 shadow-sm hover:shadow-md hover:brightness-110 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between space-y-2"
+        >
+          <div className="flex items-center justify-between text-slate-300 text-xs font-semibold w-full">
+            <span>BILANGAN TRANSAKSI (TAPISAN)</span>
             <FileText className="w-4 h-4 opacity-80" />
           </div>
           <div className="font-mono text-2xl font-bold tracking-tight tabular-nums">
             {filteredPurchases.length}
           </div>
-          <div className="text-[11px] text-slate-400">
-            Transaksi aktif mengikut penapis semasa
+          <div className="text-[11px] text-slate-300 space-y-0.5">
+            <div>
+              Sebenar: <span className="font-mono font-semibold text-white">{formatRM(filteredMetrics.actualTotal)}</span>
+              {filteredMetrics.taxTotal > 0 ? ` (+cukai ${formatRM(filteredMetrics.taxTotal)})` : ''}
+            </div>
+            <div className="text-slate-300 font-semibold pt-0.5">Klik untuk perincian →</div>
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Katalog Kategori Perbelanjaan (Grid Cards) */}
@@ -1257,7 +1528,12 @@ export function ExpenseRecordsPage() {
                   Butiran Kategori: {selectedCategoryModal.name}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Jumlah Perbelanjaan: <strong className="font-mono text-emerald-700">{formatRM(selectedCategoryModal.totalSpent)}</strong> ({selectedCategoryModal.transactionCount} transaksi)
+                  Perbelanjaan Sebenar: <strong className="font-mono text-emerald-700">{formatRM(selectedCategoryModal.totalSpent)}</strong> ({selectedCategoryModal.transactionCount} transaksi)
+                  {selectedCategoryModal.taxAllocated > 0 && (
+                    <span className="ml-1.5 text-slate-500">
+                      · Barangan {formatRM(selectedCategoryModal.itemsSubtotal)} + Cukai {formatRM(selectedCategoryModal.taxAllocated)}
+                    </span>
+                  )}
                 </p>
               </div>
               <button
@@ -1303,6 +1579,270 @@ export function ExpenseRecordsPage() {
           </div>
         </div>
       )}
+
+      {/* Flashcard Perincian Modal */}
+      {flashcardModal && (() => {
+        let title = '';
+        let subtitle = '';
+        let targetPurchases: Purchase[] = [];
+        let metrics: ActualSpendMetrics = filteredMetrics;
+
+        if (flashcardModal === 'TODAY') {
+          title = `Perincian Perbelanjaan Hari Ini`;
+          subtitle = `${kpiData.todayCount} transaksi direkodkan hari ini`;
+          targetPurchases = kpiData.todayPurchases;
+          metrics = kpiData.todayMetrics;
+        } else if (flashcardModal === 'WEEK') {
+          title = `Perincian Perbelanjaan Minggu Ini`;
+          subtitle = `Minggu semasa berbanding minggu lalu (${formatRM(comparisonStats.prevWeekTotal)})`;
+          targetPurchases = comparisonStats.curWeekPurchases;
+          metrics = comparisonStats.curWeekMetrics;
+        } else if (flashcardModal === 'MONTH') {
+          title = `Perincian Perbelanjaan Bulan Ini`;
+          subtitle = `Bulan semasa berbanding bulan lalu (${formatRM(kpiData.prevMonthTotal)})`;
+          targetPurchases = kpiData.monthPurchases;
+          metrics = kpiData.monthMetrics;
+        } else if (flashcardModal === 'YEAR') {
+          title = `Perincian Perbelanjaan Tahun Ini`;
+          subtitle = `Tahun semasa berbanding tahun lalu (${formatRM(kpiData.prevYearTotal)})`;
+          targetPurchases = kpiData.yearPurchases;
+          metrics = kpiData.yearMetrics;
+        } else if (flashcardModal === 'ALL_TIME') {
+          title = `Perincian Jumlah Keseluruhan`;
+          subtitle = `${kpiData.allTimeCount} transaksi diluluskan sepanjang masa`;
+          targetPurchases = kpiData.allTimePurchases;
+          metrics = kpiData.allTimeMetrics;
+        } else if (flashcardModal === 'HIGHEST_CAT') {
+          title = `Perincian Kategori Tertinggi: ${kpiData.highestCatName}`;
+          subtitle = `Kategori dengan jumlah perbelanjaan sebenar tertinggi sepanjang rekod`;
+          targetPurchases = kpiData.highestCatItems;
+          metrics = kpiData.highestCatMetrics;
+        } else if (flashcardModal === 'AVG') {
+          title = `Perincian Purata Perbelanjaan`;
+          subtitle = `Purata bulanan tahun semasa (${formatRM(kpiData.monthlyAvg)}/bulan) & purata setiap transaksi (${formatRM(kpiData.avgTransaction)})`;
+          targetPurchases = kpiData.yearPurchases;
+          metrics = kpiData.yearMetrics;
+        } else {
+          title = `Perincian Transaksi Mengikut Penapis Semasa (${filteredPurchases.length})`;
+          subtitle = `Jumlah perbelanjaan sebenar bagi penapis aktif semasa`;
+          targetPurchases = filteredPurchases;
+          metrics = filteredMetrics;
+        }
+
+        const catBreakdownMap = new Map<string, Purchase[]>();
+        targetPurchases.forEach((p) => {
+          const cName = resolveCategoryName(p);
+          const list = catBreakdownMap.get(cName) || [];
+          list.push(p);
+          catBreakdownMap.set(cName, list);
+        });
+        const applyTaxInScope = flashcardModal === 'FILTERED_COUNT' ? sourceFilter !== 'MANUAL' : true;
+        const scopeCategoryBreakdown = Array.from(catBreakdownMap.entries())
+          .map(([name, items]) => ({
+            name,
+            count: items.length,
+            metrics: computeActualMetrics(items, applyTaxInScope),
+          }))
+          .sort((a, b) => b.metrics.actualTotal - a.metrics.actualTotal);
+
+        const taxedReceiptsInScope = metrics.receiptDetails.filter(
+          (rd) => (rd.receipt.tax || 0) > 0 || (rd.receipt.discount || 0) > 0
+        );
+
+        const sortedScopeItems = [...targetPurchases].sort((a, b) =>
+          (b.purchaseDate || '').localeCompare(a.purchaseDate || '')
+        );
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto no-print"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-xl">
+              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-base font-bold text-slate-900">{title}</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFlashcardModal(null)}
+                  className="p-2 text-slate-400 hover:text-slate-700 rounded-lg"
+                  aria-label="Tutup perincian"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="overflow-y-auto p-5 space-y-5">
+                {/* Ringkasan Pengiraan Sebenar Termasuk Cukai Resit */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <div className="text-[11px] font-medium text-slate-500">Harga Barangan</div>
+                    <div className="font-mono text-sm font-bold text-slate-800 mt-0.5 tabular-nums">
+                      {formatRM(metrics.itemsTotal)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] font-medium text-slate-500">Cukai Resit (+)</div>
+                    <div className="font-mono text-sm font-bold text-amber-700 mt-0.5 tabular-nums">
+                      {formatRM(metrics.taxTotal)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] font-medium text-slate-500">Diskaun Resit (-)</div>
+                    <div className="font-mono text-sm font-bold text-emerald-700 mt-0.5 tabular-nums">
+                      {formatRM(metrics.discountTotal)}
+                    </div>
+                  </div>
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                    <div className="text-[11px] font-semibold text-emerald-800">Perbelanjaan Sebenar</div>
+                    <div className="font-mono text-base font-bold text-emerald-900 mt-0.5 tabular-nums">
+                      {formatRM(metrics.actualTotal)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Pecahan Tambahan untuk Purata */}
+                {flashcardModal === 'AVG' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="border border-slate-200 rounded-xl p-3 bg-white">
+                      <div className="text-[11px] text-slate-500">Purata Bulanan Tahun Ini</div>
+                      <div className="font-mono text-sm font-bold text-slate-900 mt-0.5 tabular-nums">
+                        {formatRM(kpiData.monthlyAvg)}
+                      </div>
+                    </div>
+                    <div className="border border-slate-200 rounded-xl p-3 bg-white">
+                      <div className="text-[11px] text-slate-500">Purata Setiap Transaksi</div>
+                      <div className="font-mono text-sm font-bold text-slate-900 mt-0.5 tabular-nums">
+                        {formatRM(kpiData.avgTransaction)}
+                      </div>
+                    </div>
+                    <div className="border border-slate-200 rounded-xl p-3 bg-white">
+                      <div className="text-[11px] text-slate-500">Jumlah Sepanjang Masa (Sebenar)</div>
+                      <div className="font-mono text-sm font-bold text-slate-900 mt-0.5 tabular-nums">
+                        {formatRM(kpiData.allTimeTotal)}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Senarai Resit yang Mempunyai Cukai / Diskaun */}
+                {taxedReceiptsInScope.length > 0 && (
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                      Perincian Cukai &amp; Diskaun Dalam Resit ({taxedReceiptsInScope.length} resit)
+                    </h4>
+                    <div className="divide-y divide-slate-100 border border-amber-200 bg-amber-50/30 rounded-xl overflow-hidden">
+                      {taxedReceiptsInScope.map((rd) => (
+                        <div key={rd.receipt.id} className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900">
+                              {rd.receipt.storeName}
+                              {rd.receipt.receiptNumber ? ` · No. ${rd.receipt.receiptNumber}` : ''}
+                            </div>
+                            <div className="text-[11px] text-slate-500 font-mono">
+                              {formatDateMY(rd.receipt.purchaseDate)} · {rd.matchedCount} item sepadan
+                              {rd.share < 0.999 ? ` (${(rd.share * 100).toFixed(0)}% bahagian penapis)` : ''}
+                            </div>
+                          </div>
+                          <div className="text-right font-mono text-[11px] space-y-0.5 shrink-0 tabular-nums">
+                            <div>Subjumlah: {formatRM(rd.itemsAmount)}</div>
+                            {rd.taxAmount > 0 && (
+                              <div className="text-amber-700 font-semibold">+ Cukai Resit: {formatRM(rd.taxAmount)}</div>
+                            )}
+                            {rd.discountAmount > 0 && (
+                              <div className="text-emerald-700 font-semibold">- Diskaun: {formatRM(rd.discountAmount)}</div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Kedudukan Semua Kategori jika HIGHEST_CAT, atau pecahan kategori skop semasa */}
+                {(flashcardModal === 'HIGHEST_CAT' ? kpiData.allTimeCatRanking : scopeCategoryBreakdown).length > 0 && (
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                      {flashcardModal === 'HIGHEST_CAT'
+                        ? 'Kedudukan Semua Kategori (Sepanjang Masa)'
+                        : 'Pecahan Mengikut Kategori'}
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {(flashcardModal === 'HIGHEST_CAT' ? kpiData.allTimeCatRanking : scopeCategoryBreakdown).map((cb) => (
+                        <div
+                          key={cb.name}
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-800 truncate">
+                              {cb.name} ({cb.count})
+                            </div>
+                            {cb.metrics.taxTotal > 0 && (
+                              <div className="text-[10px] text-amber-700 font-mono">
+                                Termasuk cukai {formatRM(cb.metrics.taxTotal)}
+                              </div>
+                            )}
+                          </div>
+                          <span className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
+                            {formatRM(cb.metrics.actualTotal)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Senarai Transaksi */}
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                    Senarai Transaksi ({sortedScopeItems.length})
+                  </h4>
+                  {sortedScopeItems.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl">
+                      Tiada rekod transaksi dalam tempoh ini.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                      {sortedScopeItems.map((p) => (
+                        <div key={p.id} className="p-3 flex items-center justify-between gap-3 bg-white text-xs">
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 truncate">{p.itemName}</div>
+                            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                              {formatDateMY(p.purchaseDate)} · {resolveCategoryName(p)} · {p.supplier || '-'}
+                              {p.receiptNumber ? ` · Resit ${p.receiptNumber}` : ''}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="font-mono font-bold text-slate-900 tabular-nums">
+                              {formatRM(p.totalPrice)}
+                            </div>
+                            <div className="font-mono text-[10px] text-slate-500 tabular-nums">
+                              {p.quantity} × {formatRM(p.unitPrice)}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setFlashcardModal(null)}
+                  className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold min-h-[40px]"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
