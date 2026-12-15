@@ -1,14 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ChevronLeft,
   ChevronRight,
+  Database,
   Download,
   FileCheck2,
   KeyRound,
   Save,
   Search,
   ShieldCheck,
+  Upload,
   Users,
 } from 'lucide-react';
 import { SortableTh, toggleSort, type SortState } from '../components/SortableTh';
@@ -17,15 +19,28 @@ import {
   activeFirestoreDatabaseId,
   isAppCheckConfigured,
 } from '../lib/firebase';
+import {
+  exportAllModulesWorkbook,
+  importAllModulesFromFile,
+} from '../services/excelDataService';
 import { exportSingleSheetWorkbook } from '../services/exportService';
 import {
   changeOwnPassword,
   subscribeAuditLogs,
+  subscribeDashboardData,
   subscribeSystemSettings,
   updateFamilyProfile,
   updateSystemSettings,
 } from '../services/firestoreService';
-import type { AuditLog } from '../types';
+import type {
+  Asset,
+  AuditLog,
+  Category,
+  MaintenanceRecord,
+  Purchase,
+  Reminder,
+  UsageLog,
+} from '../types';
 import { formatTimestampMY, VALIDATION_LIMITS } from '../utils/formatters';
 
 type AdminTab = 'TETAPAN' | 'LOG_AUDIT';
@@ -50,6 +65,16 @@ export function SettingsPage() {
   const [ownConfirmPassword, setOwnConfirmPassword] = useState('');
   const [savingOwnPassword, setSavingOwnPassword] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // All 6 modules data for Bulk Export / Import
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [assets, setAssets] = useState<Asset[]>([]);
+  const [purchases, setPurchases] = useState<Purchase[]>([]);
+  const [maintenance, setMaintenance] = useState<MaintenanceRecord[]>([]);
+  const [usageLogs, setUsageLogs] = useState<UsageLog[]>([]);
+  const [reminders, setReminders] = useState<Reminder[]>([]);
+  const [bulkImporting, setBulkImporting] = useState(false);
+  const bulkFileInputRef = useRef<HTMLInputElement>(null);
 
   // Audit Logs state (SUPER_ADMIN only)
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -95,6 +120,19 @@ export function SettingsPage() {
     });
     return () => unsub();
   }, [family, profile, isSuperAdmin]);
+
+  useEffect(() => {
+    if (!family || !profile) return;
+    const unsub = subscribeDashboardData(family.id, profile.uid, {
+      onCategories: setCategories,
+      onAssets: setAssets,
+      onPurchases: setPurchases,
+      onMaintenance: setMaintenance,
+      onUsageLogs: setUsageLogs,
+      onReminders: setReminders,
+    });
+    return () => unsub();
+  }, [family, profile]);
 
   const distinctActions = useMemo(
     () => Array.from(new Set(auditLogs.map((l) => l.action))).sort(),
@@ -257,6 +295,97 @@ export function SettingsPage() {
     });
   };
 
+  const handleBulkExportAllModules = () => {
+    if (!family) return;
+    exportAllModulesWorkbook({
+      familyName: family.name,
+      categories,
+      assets,
+      purchases,
+      maintenance,
+      usageLogs,
+      reminders,
+    });
+    const totalCount =
+      categories.length +
+      assets.length +
+      purchases.length +
+      maintenance.length +
+      usageLogs.length +
+      reminders.length;
+    setMessage({
+      type: 'success',
+      text: `Fail Excel lengkap (6 helaian modul, ${totalCount} jumlah rekod) berjaya dimuat turun.`,
+    });
+  };
+
+  const handleBulkImportAllModules = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !family || !profile) return;
+
+    setBulkImporting(true);
+    setMessage(null);
+    try {
+      const res = await importAllModulesFromFile({
+        file,
+        family,
+        actor: profile,
+        existingCategories: categories,
+        existingAssets: assets,
+        existingPurchases: purchases,
+        existingMaintenance: maintenance,
+        existingUsageLogs: usageLogs,
+        existingReminders: reminders,
+      });
+
+      const totalCreated =
+        res.categories.created +
+        res.assets.created +
+        res.purchases.created +
+        res.maintenance.created +
+        res.usageLogs.created +
+        res.reminders.created;
+      const totalUpdated =
+        res.categories.updated +
+        res.assets.updated +
+        res.purchases.updated +
+        res.maintenance.updated +
+        res.usageLogs.updated +
+        res.reminders.updated;
+      const totalSkipped =
+        res.categories.skipped +
+        res.assets.skipped +
+        res.purchases.skipped +
+        res.maintenance.skipped +
+        res.usageLogs.skipped +
+        res.reminders.skipped;
+
+      const breakdown = [
+        `Kategori (${res.categories.created}+/${res.categories.updated}~)`,
+        `Aset (${res.assets.created}+/${res.assets.updated}~)`,
+        `Pembelian (${res.purchases.created}+/${res.purchases.updated}~)`,
+        `Servis (${res.maintenance.created}+/${res.maintenance.updated}~)`,
+        `Penggunaan (${res.usageLogs.created}+/${res.usageLogs.updated}~)`,
+        `Peringatan (${res.reminders.created}+/${res.reminders.updated}~)`,
+      ].join(', ');
+
+      setMessage({
+        type: 'success',
+        text: `Muat naik pukal semua modul selesai: ${totalCreated} baharu, ${totalUpdated} dikemas kini${
+          totalSkipped > 0 ? `, ${totalSkipped} dilangkau` : ''
+        }. Pecahan: ${breakdown}.`,
+      });
+    } catch (err) {
+      setMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal memuat naik fail Excel pukal semua modul.',
+      });
+    } finally {
+      setBulkImporting(false);
+    }
+  };
+
   if (!family || !profile) return null;
 
   return (
@@ -293,7 +422,7 @@ export function SettingsPage() {
       )}
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200">
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200">
         <button
           type="button"
           onClick={() => setActiveTab('TETAPAN')}
@@ -523,6 +652,78 @@ export function SettingsPage() {
               <span>{savingOwnPassword ? 'Mengemaskini...' : 'Simpan Kata Laluan Saya'}</span>
             </button>
           </form>
+
+          {/* Muat Turun & Muat Naik Pukal Semua Modul */}
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-3 border-b border-slate-100">
+              <div className="flex items-start gap-2.5">
+                <Database className="w-5 h-5 text-emerald-700 mt-0.5 shrink-0" />
+                <div>
+                  <h3 className="font-display text-sm font-bold text-slate-900">
+                    Muat Turun &amp; Muat Naik Data Pukal (Semua 6 Modul)
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Eksport atau import sekali gus untuk Kategori Aset, Pengurusan Aset, Rekod Pembelian, Servis &amp; Penyelenggaraan, Rekod Penggunaan dan Peringatan dalam satu fail Excel (.xlsx).
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={handleBulkExportAllModules}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap min-h-[44px]"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Muat Turun Semua Modul (.xlsx)</span>
+                </button>
+                <input
+                  ref={bulkFileInputRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={handleBulkImportAllModules}
+                  className="hidden"
+                  aria-label="Muat naik fail Excel pukal semua modul"
+                />
+                <button
+                  type="button"
+                  onClick={() => bulkFileInputRef.current?.click()}
+                  disabled={bulkImporting}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap min-h-[44px]"
+                >
+                  <Upload className={`w-4 h-4 ${bulkImporting ? 'animate-pulse' : ''}`} />
+                  <span>{bulkImporting ? 'Memuat naik...' : 'Muat Naik Semua Modul (.xlsx)'}</span>
+                </button>
+              </div>
+            </div>
+
+            <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                <dt className="text-slate-500 truncate">Kategori</dt>
+                <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{categories.length}</dd>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                <dt className="text-slate-500 truncate">Pengurusan Aset</dt>
+                <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{assets.length}</dd>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                <dt className="text-slate-500 truncate">Rekod Pembelian</dt>
+                <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{purchases.length}</dd>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                <dt className="text-slate-500 truncate">Servis &amp; Selenggara</dt>
+                <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{maintenance.length}</dd>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                <dt className="text-slate-500 truncate">Rekod Penggunaan</dt>
+                <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{usageLogs.length}</dd>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                <dt className="text-slate-500 truncate">Peringatan</dt>
+                <dd className="font-mono font-bold text-slate-900 mt-1 tabular-nums">{reminders.length}</dd>
+              </div>
+            </dl>
+          </div>
 
           {/* Ringkasan Konfigurasi Keselamatan & Infrastruktur */}
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">

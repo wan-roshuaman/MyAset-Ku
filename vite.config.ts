@@ -13,8 +13,12 @@ function normalizeBasePath(raw?: string): string {
 }
 
 export default defineConfig(() => {
+  const basePath =
+    process.env.GITHUB_ACTIONS === 'true'
+      ? normalizeBasePath(process.env.VITE_BASE_PATH)
+      : '/';
   return {
-    base: normalizeBasePath(process.env.VITE_BASE_PATH),
+    base: basePath,
     plugins: [
       react(),
       tailwindcss(),
@@ -28,8 +32,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -38,26 +42,11 @@ export default defineConfig(() => {
       },
     ],
     build: {
-      chunkSizeWarningLimit: 700,
-      rollupOptions: {
-        output: {
-          manualChunks(id) {
-            if (id.includes('node_modules')) {
-              if (id.includes('firebase')) return 'vendor-firebase';
-              if (id.includes('recharts') || id.includes('d3-')) return 'vendor-charts';
-              if (id.includes('xlsx')) return 'vendor-xlsx';
-              if (id.includes('lucide-react')) return 'vendor-icons';
-              if (id.includes('react-router') || id.includes('react-dom') || id.includes('/react/')) {
-                return 'vendor-react';
-              }
-            }
-          },
-        },
-      },
+      chunkSizeWarningLimit: 1200,
     },
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {

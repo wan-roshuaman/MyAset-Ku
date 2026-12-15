@@ -33,6 +33,8 @@ export function UsersPage() {
   const [role, setRole] = useState<UserRole>('FAMILY_MEMBER');
   const [relation, setRelation] = useState('Ahli Keluarga');
   const [relationOptions, setRelationOptions] = useState<string[]>(DEFAULT_RELATIONS);
+  const [addingCustomRelation, setAddingCustomRelation] = useState(false);
+  const [customRelationInput, setCustomRelationInput] = useState('');
   const [phone, setPhone] = useState('');
 
   const [resetTarget, setResetTarget] = useState<UserProfile | null>(null);
@@ -45,6 +47,7 @@ export function UsersPage() {
   const [editStatus, setEditStatus] = useState<RecordStatus>('AKTIF');
   const [editPhone, setEditPhone] = useState('');
 
+  const [deleteTarget, setDeleteTarget] = useState<UserProfile | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -208,24 +211,28 @@ export function UsersPage() {
     }
   };
 
-  const handleDeleteUser = async (target: UserProfile) => {
-    if (!profile || target.role === 'SUPER_ADMIN' || target.uid === profile.uid) return;
+  const handleConfirmDeleteUser = async () => {
+    if (!deleteTarget || !profile || deleteTarget.role === 'SUPER_ADMIN' || deleteTarget.uid === profile.uid) return;
+    setSubmitting(true);
     setFeedback(null);
     try {
-      if (target.uid.startsWith('usr_')) {
-        await deleteOrphanUserRecord(target, profile);
+      if (deleteTarget.uid.startsWith('usr_')) {
+        await deleteOrphanUserRecord(deleteTarget, profile);
       } else {
-        await deleteUserProfileRecord(target, profile);
+        await deleteUserProfileRecord(deleteTarget, profile);
       }
       setFeedback({
         type: 'success',
-        message: `Akaun pengguna "${target.userId}" telah berjaya dipadam.`,
+        message: `Akaun pengguna "${deleteTarget.userId}" telah berjaya dipadam.`,
       });
+      setDeleteTarget(null);
     } catch (err) {
       setFeedback({
         type: 'error',
         message: err instanceof Error ? err.message : 'Gagal memadam akaun pengguna.',
       });
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -241,8 +248,12 @@ export function UsersPage() {
 
         <button
           type="button"
-          onClick={() => setCreateOpen(true)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap min-h-[40px] self-start sm:self-auto"
+          onClick={() => {
+            setAddingCustomRelation(false);
+            setCustomRelationInput('');
+            setCreateOpen(true);
+          }}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap min-h-[44px] self-start sm:self-auto"
         >
           <UserPlus className="w-4 h-4" />
           <span>Daftar Ahli Keluarga</span>
@@ -340,7 +351,7 @@ export function UsersPage() {
                         {isLegacyOrphan ? (
                           <button
                             type="button"
-                            onClick={() => handleDeleteUser(u)}
+                            onClick={() => setDeleteTarget(u)}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -367,7 +378,7 @@ export function UsersPage() {
                             {u.uid !== profile?.uid && u.role !== 'SUPER_ADMIN' && (
                               <button
                                 type="button"
-                                onClick={() => handleDeleteUser(u)}
+                                onClick={() => setDeleteTarget(u)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -400,11 +411,16 @@ export function UsersPage() {
               return (
                 <div key={u.uid} className="bg-white border border-slate-200 rounded-xl p-4">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-semibold text-sm text-slate-900">{u.displayName}</div>
-                      <div className="text-xs text-slate-500 mt-0.5 font-mono">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-slate-900 truncate">{u.displayName}</div>
+                      <div className="text-xs text-slate-500 mt-0.5 font-mono break-words">
                         {u.userId} · {roleLabel(u.role)}
                       </div>
+                      {u.relation && (
+                        <div className="text-xs text-slate-600 mt-0.5">
+                          Hubungan: {u.relation}
+                        </div>
+                      )}
                       {isLegacyOrphan && (
                         <div className="text-[11px] text-amber-700 font-medium mt-1">
                           Tiada kredensial log masuk · Perlu daftar semula
@@ -412,40 +428,58 @@ export function UsersPage() {
                       )}
                     </div>
                     <span
-                      className={`text-xs font-semibold ${
+                      className={`text-xs font-semibold shrink-0 ${
                         u.status === 'AKTIF' ? 'text-emerald-700' : 'text-red-600'
                       }`}
                     >
                       {statusLabel(u.status)}
                     </span>
                   </div>
-                  <div className="mt-3 pt-3 border-t border-slate-100 flex items-center gap-2">
+                  <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2">
                     {isLegacyOrphan ? (
                       <button
                         type="button"
-                        onClick={() => handleDeleteUser(u)}
-                        className="flex-1 py-2 px-3 rounded-lg border border-red-200 text-xs font-medium text-red-700"
+                        onClick={() => setDeleteTarget(u)}
+                        className="col-span-2 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-red-200 text-xs font-medium text-red-700 min-h-[44px]"
                       >
-                        Padam
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Padam</span>
                       </button>
                     ) : (
                       <>
-                        {u.uid === profile?.uid && (
-                          <button
-                            type="button"
-                            onClick={() => setResetTarget(u)}
-                            className="flex-1 py-2 px-3 rounded-lg border border-slate-200 text-xs font-medium text-slate-700"
-                          >
-                            Tukar Kata Laluan
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEdit(u)}
+                          className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Sunting</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setResetTarget(u)}
+                          className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          <span>Reset Password</span>
+                        </button>
                         {u.uid !== profile?.uid && (isSuperAdmin || u.role !== 'SUPER_ADMIN') && (
                           <button
                             type="button"
                             onClick={() => handleToggleStatus(u)}
-                            className="flex-1 py-2 px-3 rounded-lg border border-slate-200 text-xs font-medium text-slate-700"
+                            className="inline-flex items-center justify-center py-2 px-3 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 min-h-[44px]"
                           >
                             {u.status === 'AKTIF' ? 'Nyahaktif' : 'Aktifkan'}
+                          </button>
+                        )}
+                        {u.uid !== profile?.uid && u.role !== 'SUPER_ADMIN' && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(u)}
+                            className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50 min-h-[44px]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Padam</span>
                           </button>
                         )}
                       </>
@@ -461,13 +495,18 @@ export function UsersPage() {
       {/* Modal Daftar Ahli */}
       {createOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-5 sm:p-6 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <h3 className="font-display text-base font-bold text-slate-900">
                 Daftar Ahli Keluarga Baharu
               </h3>
-              <button type="button" onClick={() => setCreateOpen(false)}>
-                <X className="w-5 h-5 text-slate-400" />
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700"
+                aria-label="Tutup modal"
+              >
+                <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleCreateUser} className="mt-4 space-y-3.5">
@@ -478,7 +517,7 @@ export function UsersPage() {
                   value={userId}
                   onChange={(e) => setUserId(e.target.value)}
                   placeholder="cth: siti_ibu"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono min-h-[44px]"
                   required
                 />
               </div>
@@ -488,17 +527,17 @@ export function UsersPage() {
                   type="text"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm min-h-[44px]"
                   required
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Peranan</label>
                   <select
                     value={role}
                     onChange={(e) => setRole(e.target.value as UserRole)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white min-h-[44px]"
                   >
                     <option value="FAMILY_MEMBER">Ahli Keluarga</option>
                     <option value="FAMILY_ADMIN">Pentadbir Keluarga</option>
@@ -508,27 +547,23 @@ export function UsersPage() {
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="block text-xs font-semibold text-slate-700">Hubungan</label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const custom = prompt('Masukkan hubungan baharu:');
-                        if (custom && custom.trim()) {
-                          const trimmed = custom.trim();
-                          if (!relationOptions.includes(trimmed)) {
-                            setRelationOptions([...relationOptions, trimmed]);
-                            setRelation(trimmed);
-                          }
-                        }
-                      }}
-                      className="text-[11px] font-semibold text-emerald-700 hover:underline"
-                    >
-                      + Tambah
-                    </button>
+                    {!addingCustomRelation && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddingCustomRelation(true);
+                          setCustomRelationInput('');
+                        }}
+                        className="text-xs font-semibold text-emerald-700 hover:underline"
+                      >
+                        + Tambah
+                      </button>
+                    )}
                   </div>
                   <select
                     value={relation}
                     onChange={(e) => setRelation(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white min-h-[44px]"
                   >
                     {relationOptions.map((r) => (
                       <option key={r} value={r}>{r}</option>
@@ -536,13 +571,57 @@ export function UsersPage() {
                   </select>
                 </div>
               </div>
+              {addingCustomRelation && (
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    Masukkan Hubungan Baharu
+                  </label>
+                  <input
+                    type="text"
+                    value={customRelationInput}
+                    onChange={(e) => setCustomRelationInput(e.target.value)}
+                    placeholder="cth: Datuk / Nenek / Menantu"
+                    maxLength={40}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white min-h-[44px]"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingCustomRelation(false);
+                        setCustomRelationInput('');
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 min-h-[40px]"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const trimmed = customRelationInput.trim();
+                        if (trimmed) {
+                          if (!relationOptions.includes(trimmed)) {
+                            setRelationOptions([...relationOptions, trimmed]);
+                          }
+                          setRelation(trimmed);
+                          setAddingCustomRelation(false);
+                          setCustomRelationInput('');
+                        }
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold min-h-[40px]"
+                    >
+                      Tambah Hubungan
+                    </button>
+                  </div>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">No. Telefon (Pilihan)</label>
                 <input
                   type="text"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm min-h-[44px]"
                 />
               </div>
               <div>
@@ -553,7 +632,7 @@ export function UsersPage() {
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm min-h-[44px]"
                   minLength={8}
                   required
                 />
@@ -562,14 +641,14 @@ export function UsersPage() {
                 <button
                   type="button"
                   onClick={() => setCreateOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700"
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 min-h-[44px]"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold min-h-[44px]"
                 >
                   {submitting ? 'Mendaftar...' : 'Cipta Akaun'}
                 </button>
@@ -582,7 +661,7 @@ export function UsersPage() {
       {/* Modal Tetap Semula Kata Laluan */}
       {resetTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-5 sm:p-6 max-h-[92vh] overflow-y-auto">
             <h3 className="font-display text-base font-bold text-slate-900">
               Tetapkan Semula Kata Laluan
             </h3>
@@ -600,21 +679,21 @@ export function UsersPage() {
                   onChange={(e) => setNewPassword(e.target.value)}
                   minLength={8}
                   required
-                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm"
+                  className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm min-h-[44px]"
                 />
               </div>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setResetTarget(null)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700"
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 min-h-[44px]"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-2 rounded-lg bg-[#0F172A] text-white text-xs font-semibold"
+                  className="px-4 py-2 rounded-lg bg-[#0F172A] text-white text-xs font-semibold min-h-[44px]"
                 >
                   {submitting ? 'Menyimpan...' : 'Simpan Kata Laluan'}
                 </button>
@@ -626,13 +705,18 @@ export function UsersPage() {
       {/* Modal Sunting Pengguna */}
       {editUserTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-5 sm:p-6 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-              <h3 className="font-display text-base font-bold text-slate-900">
+              <h3 className="font-display text-base font-bold text-slate-900 truncate pr-2">
                 Sunting Pengguna: {editUserTarget.userId}
               </h3>
-              <button type="button" onClick={() => setEditUserTarget(null)}>
-                <X className="w-5 h-5 text-slate-400" />
+              <button
+                type="button"
+                onClick={() => setEditUserTarget(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 shrink-0"
+                aria-label="Tutup modal"
+              >
+                <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleSaveEditUser} className="mt-4 space-y-3.5">
@@ -642,17 +726,17 @@ export function UsersPage() {
                   type="text"
                   value={editDisplayName}
                   onChange={(e) => setEditDisplayName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm min-h-[44px]"
                   required
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Peranan</label>
                   <select
                     value={editRole}
                     onChange={(e) => setEditRole(e.target.value as UserRole)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white min-h-[44px]"
                   >
                     <option value="FAMILY_MEMBER">Ahli Keluarga</option>
                     <option value="FAMILY_ADMIN">Pentadbir Keluarga</option>
@@ -664,7 +748,7 @@ export function UsersPage() {
                   <select
                     value={editRelation}
                     onChange={(e) => setEditRelation(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white min-h-[44px]"
                   >
                     {relationOptions.map((r) => (
                       <option key={r} value={r}>{r}</option>
@@ -672,13 +756,13 @@ export function UsersPage() {
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Status</label>
                   <select
                     value={editStatus}
                     onChange={(e) => setEditStatus(e.target.value as RecordStatus)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white min-h-[44px]"
                   >
                     <option value="AKTIF">Aktif</option>
                     <option value="TIDAK_AKTIF">Tidak Aktif</option>
@@ -690,7 +774,7 @@ export function UsersPage() {
                     type="text"
                     value={editPhone}
                     onChange={(e) => setEditPhone(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm min-h-[44px]"
                   />
                 </div>
               </div>
@@ -698,19 +782,51 @@ export function UsersPage() {
                 <button
                   type="button"
                   onClick={() => setEditUserTarget(null)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700"
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 min-h-[44px]"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold min-h-[44px]"
                 >
                   {submitting ? 'Menyimpan...' : 'Simpan Perubahan'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Modal Pengesahan Padam Pengguna */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-5 sm:p-6 max-h-[92vh] overflow-y-auto">
+            <h3 className="font-display text-base font-bold text-slate-900">
+              Sahkan Pemadaman Pengguna
+            </h3>
+            <p className="text-xs text-slate-600 mt-2 leading-relaxed">
+              Adakah anda pasti ingin memadam akaun{' '}
+              <strong className="text-slate-900">{deleteTarget.displayName}</strong>{' '}
+              (<span className="font-mono">{deleteTarget.userId}</span>)? Tindakan ini akan membatalkan akses pengguna tersebut kepada rekod keluarga.
+            </p>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleConfirmDeleteUser}
+                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold min-h-[44px]"
+              >
+                {submitting ? 'Memadam...' : 'Ya, Padam'}
+              </button>
+            </div>
           </div>
         </div>
       )}

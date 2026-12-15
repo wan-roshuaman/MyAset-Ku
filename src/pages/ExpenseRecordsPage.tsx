@@ -105,6 +105,7 @@ export function ExpenseRecordsPage() {
 
   // Comparison Tab view
   const [comparisonTab, setComparisonTab] = useState<'MINGGUAN' | 'BULANAN' | 'TAHUNAN'>('BULANAN');
+  const [refreshTick, setRefreshTick] = useState(0);
 
   React.useEffect(() => {
     if (!family || !profile) return;
@@ -120,7 +121,7 @@ export function ExpenseRecordsPage() {
       unsubPurchases();
       unsubCats();
     };
-  }, [family, profile]);
+  }, [family, profile, refreshTick]);
 
   const categoryMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -517,10 +518,11 @@ export function ExpenseRecordsPage() {
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={() => window.location.reload()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-sm min-h-[44px]"
+            onClick={() => setRefreshTick((t) => t + 1)}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 text-xs font-semibold shadow-sm min-h-[44px]"
           >
-            <RefreshCw className="w-4 h-4 text-slate-500" />
+            <RefreshCw className={`w-4 h-4 text-slate-500 ${loading ? 'animate-spin' : ''}`} />
             <span>Muat Semula</span>
           </button>
           <button
@@ -595,23 +597,23 @@ export function ExpenseRecordsPage() {
         </div>
 
         {periodFilter === 'CUSTOM' && (
-          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-100 text-xs">
-            <div className="flex items-center gap-1.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-center gap-3 pt-2 border-t border-slate-100 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
               <span className="font-semibold text-slate-700">Tarikh Mula:</span>
               <input
                 type="date"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                className="w-full sm:w-auto px-3 py-2 border border-slate-300 rounded-lg bg-white min-h-[44px]"
               />
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
               <span className="font-semibold text-slate-700">Tarikh Tamat:</span>
               <input
                 type="date"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+                className="w-full sm:w-auto px-3 py-2 border border-slate-300 rounded-lg bg-white min-h-[44px]"
               />
             </div>
           </div>
@@ -813,7 +815,7 @@ export function ExpenseRecordsPage() {
       {/* Visualisasi Data (Recharts) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Pie / Donut Chart */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4 shadow-sm min-w-0">
           <div>
             <h3 className="font-display text-base font-bold text-slate-900">
               Komposisi Perbelanjaan Mengikut Kategori
@@ -834,18 +836,17 @@ export function ExpenseRecordsPage() {
                     dataKey="value"
                     nameKey="name"
                     cx="50%"
-                    cy="50%"
-                    outerRadius={85}
-                    innerRadius={45}
+                    cy="48%"
+                    outerRadius={76}
+                    innerRadius={42}
                     paddingAngle={2}
-                    label={({ name, percent }) => `${name} (${(((percent ?? 0)) * 100).toFixed(0)}%)`}
-                    labelLine={false}
                   >
                     {chartData.map((entry, index) => (
                       <Cell key={`cell-${index}`} fill={entry.color} />
                     ))}
                   </Pie>
                   <Tooltip formatter={(val) => formatRM(Number(val) || 0)} />
+                  <Legend wrapperStyle={{ fontSize: '11px' }} />
                 </PieChart>
               </ResponsiveContainer>
             </div>
@@ -853,7 +854,7 @@ export function ExpenseRecordsPage() {
         </div>
 
         {/* Bar Chart */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4 shadow-sm min-w-0">
           <div>
             <h3 className="font-display text-base font-bold text-slate-900">
               Perbandingan Jumlah Perbelanjaan Kategori
@@ -886,7 +887,7 @@ export function ExpenseRecordsPage() {
       </div>
 
       {/* Trend Line & Area Chart */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-sm">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4 shadow-sm min-w-0">
         <div>
           <h3 className="font-display text-base font-bold text-slate-900">
             Trend Perbelanjaan &amp; Pertumbuhan Terkumpul
@@ -926,7 +927,7 @@ export function ExpenseRecordsPage() {
               Bandingkan prestasi perbelanjaan mingguan, bulanan dan tahunan secara automatik.
             </p>
           </div>
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-medium">
+          <div className="grid grid-cols-3 sm:inline-flex w-full sm:w-auto items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-medium">
             {[
               { id: 'MINGGUAN', label: 'Mingguan' },
               { id: 'BULANAN', label: 'Bulanan' },
@@ -936,7 +937,7 @@ export function ExpenseRecordsPage() {
                 key={tab.id}
                 type="button"
                 onClick={() => setComparisonTab(tab.id as any)}
-                className={`px-3.5 py-2 rounded-lg transition-colors min-h-[36px] ${
+                className={`px-3 py-2 rounded-lg transition-colors min-h-[40px] text-center ${
                   comparisonTab === tab.id
                     ? 'bg-white text-emerald-700 shadow-sm font-semibold'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1047,95 +1048,157 @@ export function ExpenseRecordsPage() {
             <p className="text-xs text-slate-500 mt-1">Cuba tukar penapis tempoh atau tambah rekod baharu.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                  <SortableTh
-                    label="Tarikh & Kod"
-                    sortKey="purchaseDate"
-                    currentSort={tableSort}
-                    onSort={(k) => setTableSort((prev) => toggleSort(prev, k, 'desc'))}
-                  />
-                  <SortableTh
-                    label="Nama Barang"
-                    sortKey="itemName"
-                    currentSort={tableSort}
-                    onSort={(k) => setTableSort((prev) => toggleSort(prev, k))}
-                  />
-                  <th className="py-3 px-4">Kategori</th>
-                  <SortableTh
-                    label="Pembekal"
-                    sortKey="supplier"
-                    currentSort={tableSort}
-                    onSort={(k) => setTableSort((prev) => toggleSort(prev, k))}
-                  />
-                  <SortableTh
-                    label="Ktt × Harga"
-                    sortKey="quantity"
-                    align="right"
-                    currentSort={tableSort}
-                    onSort={(k) => setTableSort((prev) => toggleSort(prev, k, 'desc'))}
-                  />
-                  <SortableTh
-                    label="Jumlah (RM)"
-                    sortKey="totalPrice"
-                    align="right"
-                    currentSort={tableSort}
-                    onSort={(k) => setTableSort((prev) => toggleSort(prev, k, 'desc'))}
-                  />
-                  <th className="py-3 px-4">Sumber</th>
-                  <th className="py-3 px-4 text-right">Tindakan</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {paginatedPurchases.map((p) => p ? (
-                  <tr key={p.id} className="hover:bg-slate-50/70">
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <div className="font-mono font-medium text-slate-900 tabular-nums">
-                        {formatDateMY(p.purchaseDate)}
+          <>
+            {/* Paparan Kad Mudah Alih */}
+            <div className="lg:hidden divide-y divide-slate-200">
+              {paginatedPurchases.map((p) => {
+                if (!p) return null;
+                const isResit = (p.notes || '').toLowerCase().includes('resit pintar');
+                return (
+                  <div key={p.id} className="p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900 break-words">{p.itemName}</div>
+                        <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                          {formatDateMY(p.purchaseDate)} · {p.purchaseCode}
+                        </div>
                       </div>
-                      <div className="font-mono text-[11px] text-slate-500 mt-0.5">{p.purchaseCode}</div>
-                    </td>
-                    <td className="py-3 px-4 font-semibold text-slate-900">{p.itemName}</td>
-                    <td className="py-3 px-4">
-                      <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-medium bg-emerald-50 text-emerald-800">
+                      <div className="text-right shrink-0">
+                        <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                          {formatRM(p.totalPrice)}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                          {p.quantity} × {formatRM(p.unitPrice)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-emerald-50 text-emerald-800">
                         {resolveCategoryName(p)}
                       </span>
-                    </td>
-                    <td className="py-3 px-4 text-slate-700">{p.supplier || '-'}</td>
-                    <td className="py-3 px-4 text-right font-mono text-slate-600 tabular-nums">
-                      {p.quantity} × {formatRM(p.unitPrice)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 tabular-nums">
-                      {formatRM(p.totalPrice)}
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold ${(p.notes || '').toLowerCase().includes('resit pintar') ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-700'}`}>
-                        {(p.notes || '').toLowerCase().includes('resit pintar') ? 'Resit Pintar' : 'Manual'}
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold ${
+                          isResit ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        {isResit ? 'Resit Pintar' : 'Manual'}
                       </span>
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      {p.receiptUrl ? (
+                      {p.supplier && (
+                        <span className="text-slate-600 truncate">Pembekal: {p.supplier}</span>
+                      )}
+                    </div>
+
+                    {p.receiptUrl && (
+                      <div className="pt-1">
                         <a
                           href={p.receiptUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-medium"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50/50 text-emerald-700 text-xs font-medium min-h-[38px]"
                         >
                           <FileText className="w-3.5 h-3.5" />
-                          <span>Resit</span>
+                          <span>Lihat Resit</span>
                           <ExternalLink className="w-3 h-3" />
                         </a>
-                      ) : (
-                        <span className="text-slate-400">Tiada resit</span>
-                      )}
-                    </td>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Paparan Jadual Desktop */}
+            <div className="hidden lg:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    <SortableTh
+                      label="Tarikh & Kod"
+                      sortKey="purchaseDate"
+                      currentSort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSort(prev, k, 'desc'))}
+                    />
+                    <SortableTh
+                      label="Nama Barang"
+                      sortKey="itemName"
+                      currentSort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSort(prev, k))}
+                    />
+                    <th className="py-3 px-4">Kategori</th>
+                    <SortableTh
+                      label="Pembekal"
+                      sortKey="supplier"
+                      currentSort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSort(prev, k))}
+                    />
+                    <SortableTh
+                      label="Ktt × Harga"
+                      sortKey="quantity"
+                      align="right"
+                      currentSort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSort(prev, k, 'desc'))}
+                    />
+                    <SortableTh
+                      label="Jumlah (RM)"
+                      sortKey="totalPrice"
+                      align="right"
+                      currentSort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSort(prev, k, 'desc'))}
+                    />
+                    <th className="py-3 px-4">Sumber</th>
+                    <th className="py-3 px-4 text-right">Tindakan</th>
                   </tr>
-                ) : null)}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {paginatedPurchases.map((p) => p ? (
+                    <tr key={p.id} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <div className="font-mono font-medium text-slate-900 tabular-nums">
+                          {formatDateMY(p.purchaseDate)}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-500 mt-0.5">{p.purchaseCode}</div>
+                      </td>
+                      <td className="py-3 px-4 font-semibold text-slate-900">{p.itemName}</td>
+                      <td className="py-3 px-4">
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-medium bg-emerald-50 text-emerald-800">
+                          {resolveCategoryName(p)}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-slate-700">{p.supplier || '-'}</td>
+                      <td className="py-3 px-4 text-right font-mono text-slate-600 tabular-nums">
+                        {p.quantity} × {formatRM(p.unitPrice)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 tabular-nums">
+                        {formatRM(p.totalPrice)}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold ${(p.notes || '').toLowerCase().includes('resit pintar') ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-700'}`}>
+                          {(p.notes || '').toLowerCase().includes('resit pintar') ? 'Resit Pintar' : 'Manual'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        {p.receiptUrl ? (
+                          <a
+                            href={p.receiptUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-medium"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>Resit</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        ) : (
+                          <span className="text-slate-400">Tiada resit</span>
+                        )}
+                      </td>
+                    </tr>
+                  ) : null)}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
 
         {/* Pagination */}

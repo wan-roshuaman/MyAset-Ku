@@ -804,7 +804,7 @@ export function ReportsPage() {
       ) : activeTab === 'RINGKASAN' ? (
         <div className="space-y-6">
           {/* Monthly Comparison Chart */}
-          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4 min-w-0">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
                 Pecahan Perbelanjaan Bulanan Tahun {summaryYear}
@@ -848,8 +848,11 @@ export function ReportsPage() {
                 Jadual Perbelanjaan Bulanan ({summaryYear})
               </h3>
             </div>
+            <p className="lg:hidden px-4 py-2 text-[11px] text-slate-500 bg-slate-50 border-b border-slate-100">
+              Leret jadual ke kiri/kanan untuk melihat semua lajur.
+            </p>
             <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left border-collapse">
+              <table className="w-full text-xs text-left border-collapse whitespace-nowrap">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500 bg-slate-50/50">
                     <SortableTh
@@ -968,8 +971,11 @@ export function ReportsPage() {
                 Ringkasan Perbelanjaan Tahunan
               </h3>
             </div>
+            <p className="lg:hidden px-4 py-2 text-[11px] text-slate-500 bg-slate-50 border-b border-slate-100">
+              Leret jadual ke kiri/kanan untuk melihat semua lajur.
+            </p>
             <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left border-collapse">
+              <table className="w-full text-xs text-left border-collapse whitespace-nowrap">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500">
                     <SortableTh
@@ -1043,78 +1049,102 @@ export function ReportsPage() {
               Tiada rekod aset aktif untuk dilaporkan.
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase text-[11px]">
-                    <SortableTh
-                      label="Kod"
-                      sortKey="assetCode"
-                      currentSort={assetSort}
-                      onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
-                    />
-                    <SortableTh
-                      label="Nama Aset"
-                      sortKey="name"
-                      currentSort={assetSort}
-                      onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
-                    />
-                    <SortableTh
-                      label="Kategori"
-                      sortKey="category"
-                      currentSort={assetSort}
-                      onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
-                    />
-                    <SortableTh
-                      label="Tarikh Beli"
-                      sortKey="purchaseDate"
-                      currentSort={assetSort}
-                      onSort={(k) => setAssetSort((prev) => toggleSort(prev, k, 'desc'))}
-                    />
-                    <SortableTh
-                      label="Tamat Waranti"
-                      sortKey="warrantyExpiryDate"
-                      currentSort={assetSort}
-                      onSort={(k) => setAssetSort((prev) => toggleSort(prev, k, 'desc'))}
-                    />
-                    <SortableTh
-                      label="Status"
-                      sortKey="status"
-                      currentSort={assetSort}
-                      onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
-                    />
-                    <SortableTh
-                      label="Harga Beli (RM)"
-                      sortKey="purchasePrice"
-                      align="right"
-                      currentSort={assetSort}
-                      onSort={(k) => setAssetSort((prev) => toggleSort(prev, k, 'desc'))}
-                    />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredAssets.map((a) => (
-                    <tr key={a.id}>
-                      <td className="py-2.5 px-4 font-mono text-slate-600">{a.assetCode}</td>
-                      <td className="py-2.5 px-4 font-semibold text-slate-900">{a.name}</td>
-                      <td className="py-2.5 px-4 text-slate-600">
-                        {categoryMap.get(a.categoryId) || a.categoryName || '-'}
-                      </td>
-                      <td className="py-2.5 px-4 font-mono tabular-nums">
-                        {formatDateMY(a.purchaseDate)}
-                      </td>
-                      <td className="py-2.5 px-4 font-mono tabular-nums">
-                        {formatDateMY(a.warrantyExpiryDate)}
-                      </td>
-                      <td className="py-2.5 px-4 text-slate-700">{a.status}</td>
-                      <td className="py-2.5 px-4 text-right font-mono font-semibold tabular-nums">
+            <>
+              <div className="lg:hidden divide-y divide-slate-200">
+                {filteredAssets.map((a) => (
+                  <div key={a.id} className="p-4 space-y-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900">{a.name}</div>
+                        <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                          {a.assetCode} · {categoryMap.get(a.categoryId) || a.categoryName || '-'}
+                        </div>
+                      </div>
+                      <div className="font-mono text-sm font-bold text-slate-900 tabular-nums shrink-0">
                         {formatRM(a.purchasePrice)}
-                      </td>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+                      <span>Beli: {formatDateMY(a.purchaseDate)}</span>
+                      <span>Waranti: {formatDateMY(a.warrantyExpiryDate)}</span>
+                      <span className="font-medium text-emerald-700">{a.status}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden lg:block overflow-x-auto">
+                <table className="w-full text-xs text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase text-[11px]">
+                      <SortableTh
+                        label="Kod"
+                        sortKey="assetCode"
+                        currentSort={assetSort}
+                        onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Nama Aset"
+                        sortKey="name"
+                        currentSort={assetSort}
+                        onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Kategori"
+                        sortKey="category"
+                        currentSort={assetSort}
+                        onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Tarikh Beli"
+                        sortKey="purchaseDate"
+                        currentSort={assetSort}
+                        onSort={(k) => setAssetSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
+                      <SortableTh
+                        label="Tamat Waranti"
+                        sortKey="warrantyExpiryDate"
+                        currentSort={assetSort}
+                        onSort={(k) => setAssetSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
+                      <SortableTh
+                        label="Status"
+                        sortKey="status"
+                        currentSort={assetSort}
+                        onSort={(k) => setAssetSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Harga Beli (RM)"
+                        sortKey="purchasePrice"
+                        align="right"
+                        currentSort={assetSort}
+                        onSort={(k) => setAssetSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredAssets.map((a) => (
+                      <tr key={a.id}>
+                        <td className="py-2.5 px-4 font-mono text-slate-600">{a.assetCode}</td>
+                        <td className="py-2.5 px-4 font-semibold text-slate-900">{a.name}</td>
+                        <td className="py-2.5 px-4 text-slate-600">
+                          {categoryMap.get(a.categoryId) || a.categoryName || '-'}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono tabular-nums">
+                          {formatDateMY(a.purchaseDate)}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono tabular-nums">
+                          {formatDateMY(a.warrantyExpiryDate)}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-700">{a.status}</td>
+                        <td className="py-2.5 px-4 text-right font-mono font-semibold tabular-nums">
+                          {formatRM(a.purchasePrice)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       ) : activeTab === 'PEMBELIAN' ? (
@@ -1124,68 +1154,91 @@ export function ReportsPage() {
               Tiada transaksi pembelian dalam tempoh yang dipilih.
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase text-[11px]">
-                    <SortableTh
-                      label="Tarikh"
-                      sortKey="purchaseDate"
-                      currentSort={purchaseSort}
-                      onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k, 'desc'))}
-                    />
-                    <SortableTh
-                      label="Kod"
-                      sortKey="purchaseCode"
-                      currentSort={purchaseSort}
-                      onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k))}
-                    />
-                    <SortableTh
-                      label="Nama Item"
-                      sortKey="itemName"
-                      currentSort={purchaseSort}
-                      onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k))}
-                    />
-                    <SortableTh
-                      label="Pembekal"
-                      sortKey="supplier"
-                      currentSort={purchaseSort}
-                      onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k))}
-                    />
-                    <SortableTh
-                      label="Kuantiti"
-                      sortKey="quantity"
-                      align="right"
-                      currentSort={purchaseSort}
-                      onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k, 'desc'))}
-                    />
-                    <SortableTh
-                      label="Jumlah (RM)"
-                      sortKey="totalPrice"
-                      align="right"
-                      currentSort={purchaseSort}
-                      onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k, 'desc'))}
-                    />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredPurchases.map((p) => (
-                    <tr key={p.id}>
-                      <td className="py-2.5 px-4 font-mono tabular-nums">
-                        {formatDateMY(p.purchaseDate)}
-                      </td>
-                      <td className="py-2.5 px-4 font-mono text-slate-600">{p.purchaseCode}</td>
-                      <td className="py-2.5 px-4 font-semibold text-slate-900">{p.itemName}</td>
-                      <td className="py-2.5 px-4 text-slate-600">{p.supplier || '-'}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">{p.quantity}</td>
-                      <td className="py-2.5 px-4 text-right font-mono font-semibold tabular-nums">
+            <>
+              <div className="lg:hidden divide-y divide-slate-200">
+                {filteredPurchases.map((p) => (
+                  <div key={p.id} className="p-4 space-y-1.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900">{p.itemName}</div>
+                        <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                          {formatDateMY(p.purchaseDate)} · {p.purchaseCode}
+                        </div>
+                      </div>
+                      <div className="font-mono text-sm font-bold text-slate-900 tabular-nums shrink-0">
                         {formatRM(p.totalPrice)}
-                      </td>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+                      <span>Pembekal: {p.supplier || '-'}</span>
+                      <span className="font-mono">Kuantiti: {p.quantity}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden lg:block overflow-x-auto">
+                <table className="w-full text-xs text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase text-[11px]">
+                      <SortableTh
+                        label="Tarikh"
+                        sortKey="purchaseDate"
+                        currentSort={purchaseSort}
+                        onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
+                      <SortableTh
+                        label="Kod"
+                        sortKey="purchaseCode"
+                        currentSort={purchaseSort}
+                        onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Nama Item"
+                        sortKey="itemName"
+                        currentSort={purchaseSort}
+                        onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Pembekal"
+                        sortKey="supplier"
+                        currentSort={purchaseSort}
+                        onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Kuantiti"
+                        sortKey="quantity"
+                        align="right"
+                        currentSort={purchaseSort}
+                        onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
+                      <SortableTh
+                        label="Jumlah (RM)"
+                        sortKey="totalPrice"
+                        align="right"
+                        currentSort={purchaseSort}
+                        onSort={(k) => setPurchaseSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredPurchases.map((p) => (
+                      <tr key={p.id}>
+                        <td className="py-2.5 px-4 font-mono tabular-nums">
+                          {formatDateMY(p.purchaseDate)}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono text-slate-600">{p.purchaseCode}</td>
+                        <td className="py-2.5 px-4 font-semibold text-slate-900">{p.itemName}</td>
+                        <td className="py-2.5 px-4 text-slate-600">{p.supplier || '-'}</td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">{p.quantity}</td>
+                        <td className="py-2.5 px-4 text-right font-mono font-semibold tabular-nums">
+                          {formatRM(p.totalPrice)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       ) : activeTab === 'SERVIS' ? (
@@ -1195,72 +1248,100 @@ export function ReportsPage() {
               Tiada rekod servis atau penyelenggaraan dalam tempoh yang dipilih.
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase text-[11px]">
-                    <SortableTh
-                      label="Tarikh"
-                      sortKey="maintenanceDate"
-                      currentSort={maintSort}
-                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
-                    />
-                    <SortableTh
-                      label="Aset"
-                      sortKey="assetName"
-                      currentSort={maintSort}
-                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k))}
-                    />
-                    <SortableTh
-                      label="Jenis Servis"
-                      sortKey="maintenanceType"
-                      currentSort={maintSort}
-                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k))}
-                    />
-                    <SortableTh
-                      label="Alat Ganti"
-                      sortKey="partsReplaced"
-                      currentSort={maintSort}
-                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k))}
-                    />
-                    <SortableTh
-                      label="Odometer"
-                      sortKey="odometer"
-                      align="right"
-                      currentSort={maintSort}
-                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
-                    />
-                    <SortableTh
-                      label="Kos (RM)"
-                      sortKey="cost"
-                      align="right"
-                      currentSort={maintSort}
-                      onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
-                    />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredMaintenance.map((m) => (
-                    <tr key={m.id}>
-                      <td className="py-2.5 px-4 font-mono tabular-nums">
-                        {formatDateMY(m.maintenanceDate)}
-                      </td>
-                      <td className="py-2.5 px-4 font-semibold text-slate-900">
-                        {assetMap.get(m.assetId)?.name || '-'}
-                      </td>
-                      <td className="py-2.5 px-4 text-slate-700">{m.maintenanceType}</td>
-                      <td className="py-2.5 px-4 text-slate-600">{m.partsReplaced || '-'}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                        {m.odometer !== undefined ? `${m.odometer.toLocaleString('en-MY')} km` : '-'}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono font-semibold tabular-nums">
+            <>
+              <div className="lg:hidden divide-y divide-slate-200">
+                {filteredMaintenance.map((m) => (
+                  <div key={m.id} className="p-4 space-y-1.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900">
+                          {assetMap.get(m.assetId)?.name || '-'}
+                        </div>
+                        <div className="text-xs text-slate-600 mt-0.5">{m.maintenanceType}</div>
+                        <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                          {formatDateMY(m.maintenanceDate)}
+                        </div>
+                      </div>
+                      <div className="font-mono text-sm font-bold text-slate-900 tabular-nums shrink-0">
                         {formatRM(m.cost)}
-                      </td>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+                      <span>Alat ganti: {m.partsReplaced || '-'}</span>
+                      {m.odometer !== undefined && (
+                        <span className="font-mono">{m.odometer.toLocaleString('en-MY')} km</span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden lg:block overflow-x-auto">
+                <table className="w-full text-xs text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase text-[11px]">
+                      <SortableTh
+                        label="Tarikh"
+                        sortKey="maintenanceDate"
+                        currentSort={maintSort}
+                        onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
+                      <SortableTh
+                        label="Aset"
+                        sortKey="assetName"
+                        currentSort={maintSort}
+                        onSort={(k) => setMaintSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Jenis Servis"
+                        sortKey="maintenanceType"
+                        currentSort={maintSort}
+                        onSort={(k) => setMaintSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Alat Ganti"
+                        sortKey="partsReplaced"
+                        currentSort={maintSort}
+                        onSort={(k) => setMaintSort((prev) => toggleSort(prev, k))}
+                      />
+                      <SortableTh
+                        label="Odometer"
+                        sortKey="odometer"
+                        align="right"
+                        currentSort={maintSort}
+                        onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
+                      <SortableTh
+                        label="Kos (RM)"
+                        sortKey="cost"
+                        align="right"
+                        currentSort={maintSort}
+                        onSort={(k) => setMaintSort((prev) => toggleSort(prev, k, 'desc'))}
+                      />
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredMaintenance.map((m) => (
+                      <tr key={m.id}>
+                        <td className="py-2.5 px-4 font-mono tabular-nums">
+                          {formatDateMY(m.maintenanceDate)}
+                        </td>
+                        <td className="py-2.5 px-4 font-semibold text-slate-900">
+                          {assetMap.get(m.assetId)?.name || '-'}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-700">{m.maintenanceType}</td>
+                        <td className="py-2.5 px-4 text-slate-600">{m.partsReplaced || '-'}</td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                          {m.odometer !== undefined ? `${m.odometer.toLocaleString('en-MY')} km` : '-'}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono font-semibold tabular-nums">
+                          {formatRM(m.cost)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       ) : (
@@ -1292,90 +1373,123 @@ export function ReportsPage() {
                 Tiada rekod penggunaan atau pertukaran tong gas LPG dalam tempoh yang dipilih.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase text-[11px]">
-                      <SortableTh
-                        label="Tarikh Mula"
-                        sortKey="usageDate"
-                        currentSort={usageSort}
-                        onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
-                      />
-                      <SortableTh
-                        label="Tarikh Ditukar"
-                        sortKey="replacedDate"
-                        currentSort={usageSort}
-                        onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
-                      />
-                      <SortableTh
-                        label="Aset"
-                        sortKey="assetName"
-                        currentSort={usageSort}
-                        onSort={(k) => setUsageSort((prev) => toggleSort(prev, k))}
-                      />
-                      <SortableTh
-                        label="Jenis"
-                        sortKey="usageType"
-                        currentSort={usageSort}
-                        onSort={(k) => setUsageSort((prev) => toggleSort(prev, k))}
-                      />
-                      <SortableTh
-                        label="Kuantiti"
-                        sortKey="quantity"
-                        align="right"
-                        currentSort={usageSort}
-                        onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
-                      />
-                      <SortableTh
-                        label="Tempoh (Hari)"
-                        sortKey="duration"
-                        align="right"
-                        currentSort={usageSort}
-                        onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
-                      />
-                      <SortableTh
-                        label="Kos (RM)"
-                        sortKey="cost"
-                        align="right"
-                        currentSort={usageSort}
-                        onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
-                      />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredUsage.map((u) => {
-                      const dur =
-                        u.durationDays !== undefined && u.durationDays !== null
-                          ? u.durationDays
-                          : calculateDaysBetween(u.usageDate, u.replacedDate);
-                      return (
-                        <tr key={u.id}>
-                          <td className="py-2.5 px-4 font-mono tabular-nums">
-                            {formatDateMY(u.usageDate)}
-                          </td>
-                          <td className="py-2.5 px-4 font-mono tabular-nums">
-                            {formatDateMY(u.replacedDate)}
-                          </td>
-                          <td className="py-2.5 px-4 font-semibold text-slate-900">
-                            {assetMap.get(u.assetId)?.name || '-'}
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-600">{u.usageType}</td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                            {u.quantity} {u.unit}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                            {dur !== undefined ? `${dur} hari` : '-'}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono font-semibold tabular-nums">
+              <>
+                <div className="lg:hidden divide-y divide-slate-200">
+                  {filteredUsage.map((u) => {
+                    const dur =
+                      u.durationDays !== undefined && u.durationDays !== null
+                        ? u.durationDays
+                        : calculateDaysBetween(u.usageDate, u.replacedDate);
+                    return (
+                      <div key={u.id} className="p-4 space-y-1.5">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-slate-900">
+                              {assetMap.get(u.assetId)?.name || '-'}
+                            </div>
+                            <div className="text-xs text-slate-600 mt-0.5">{u.usageType}</div>
+                          </div>
+                          <div className="font-mono text-sm font-bold text-slate-900 tabular-nums shrink-0">
                             {u.cost !== undefined ? formatRM(u.cost) : '-'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 font-mono">
+                          <span>Mula: {formatDateMY(u.usageDate)}</span>
+                          <span>Tukar: {formatDateMY(u.replacedDate)}</span>
+                          <span>
+                            {u.quantity} {u.unit}
+                          </span>
+                          {dur !== undefined && <span>Tempoh: {dur} hari</span>}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="hidden lg:block overflow-x-auto">
+                  <table className="w-full text-xs text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase text-[11px]">
+                        <SortableTh
+                          label="Tarikh Mula"
+                          sortKey="usageDate"
+                          currentSort={usageSort}
+                          onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
+                        />
+                        <SortableTh
+                          label="Tarikh Ditukar"
+                          sortKey="replacedDate"
+                          currentSort={usageSort}
+                          onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
+                        />
+                        <SortableTh
+                          label="Aset"
+                          sortKey="assetName"
+                          currentSort={usageSort}
+                          onSort={(k) => setUsageSort((prev) => toggleSort(prev, k))}
+                        />
+                        <SortableTh
+                          label="Jenis"
+                          sortKey="usageType"
+                          currentSort={usageSort}
+                          onSort={(k) => setUsageSort((prev) => toggleSort(prev, k))}
+                        />
+                        <SortableTh
+                          label="Kuantiti"
+                          sortKey="quantity"
+                          align="right"
+                          currentSort={usageSort}
+                          onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
+                        />
+                        <SortableTh
+                          label="Tempoh (Hari)"
+                          sortKey="duration"
+                          align="right"
+                          currentSort={usageSort}
+                          onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
+                        />
+                        <SortableTh
+                          label="Kos (RM)"
+                          sortKey="cost"
+                          align="right"
+                          currentSort={usageSort}
+                          onSort={(k) => setUsageSort((prev) => toggleSort(prev, k, 'desc'))}
+                        />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredUsage.map((u) => {
+                        const dur =
+                          u.durationDays !== undefined && u.durationDays !== null
+                            ? u.durationDays
+                            : calculateDaysBetween(u.usageDate, u.replacedDate);
+                        return (
+                          <tr key={u.id}>
+                            <td className="py-2.5 px-4 font-mono tabular-nums">
+                              {formatDateMY(u.usageDate)}
+                            </td>
+                            <td className="py-2.5 px-4 font-mono tabular-nums">
+                              {formatDateMY(u.replacedDate)}
+                            </td>
+                            <td className="py-2.5 px-4 font-semibold text-slate-900">
+                              {assetMap.get(u.assetId)?.name || '-'}
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-600">{u.usageType}</td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              {u.quantity} {u.unit}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                              {dur !== undefined ? `${dur} hari` : '-'}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono font-semibold tabular-nums">
+                              {u.cost !== undefined ? formatRM(u.cost) : '-'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         </div>

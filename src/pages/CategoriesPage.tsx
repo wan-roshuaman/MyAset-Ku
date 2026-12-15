@@ -1,25 +1,37 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
+  Download,
   Edit3,
   FolderPlus,
   Layers,
   Plus,
-  RefreshCw,
   Search,
+  Upload,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import {
+  exportCategoriesWorkbook,
+  formatImportSummaryMessage,
+  importCategoriesFromFile,
+} from '../services/excelDataService';
+import {
   createCategory,
   subscribeCategories,
-  syncOfficialCategories,
   toggleArchiveCategory,
   updateCategory,
 } from '../services/firestoreService';
 import type { Category } from '../types';
 import { VALIDATION_LIMITS } from '../utils/formatters';
+
+function parseBulkSubcategoryInput(raw: string): string[] {
+  return raw
+    .split(/[,;\n\r]+/)
+    .map((item) => item.trim().slice(0, 60))
+    .filter(Boolean);
+}
 
 export function CategoriesPage() {
   const { family, profile } = useAuth();
@@ -39,6 +51,8 @@ export function CategoriesPage() {
 
   const [confirmArchive, setConfirmArchive] = useState<Category | null>(null);
   const [saving, setSaving] = useState(false);
+  const [importingExcel, setImportingExcel] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'FAMILY_ADMIN';
@@ -65,6 +79,11 @@ export function CategoriesPage() {
     });
   }, [categories, searchTerm, statusFilter]);
 
+  const pendingBulkCount = useMemo(
+    () => parseBulkSubcategoryInput(newSubcategory).length,
+    [newSubcategory]
+  );
+
   const openCreateModal = () => {
     setEditingCategory(null);
     setName('');
@@ -87,17 +106,41 @@ export function CategoriesPage() {
     setModalOpen(true);
   };
 
-  const addSubcategoryItem = () => {
-    const trimmed = newSubcategory.trim();
-    if (!trimmed) return;
+  const mergeSubcategories = (existing: string[], incoming: string[]): { next: string[]; added: number; truncated: boolean } => {
+    const next = [...existing];
+    let added = 0;
+    let truncated = false;
+    for (const item of incoming) {
+      if (next.length >= VALIDATION_LIMITS.subcategoryMaxCount) {
+        truncated = true;
+        break;
+      }
+      if (!next.some((s) => s.toLowerCase() === item.toLowerCase())) {
+        next.push(item);
+        added++;
+      }
+    }
+    return { next, added, truncated };
+  };
+
+  const addSubcategoryItems = () => {
+    const items = parseBulkSubcategoryInput(newSubcategory);
+    if (items.length === 0) return;
+
     if (subcategories.length >= VALIDATION_LIMITS.subcategoryMaxCount) {
       setFeedback({ type: 'error', message: 'Maksimum 30 subkategori dibenarkan bagi setiap kategori.' });
       return;
     }
-    if (!subcategories.some((s) => s.toLowerCase() === trimmed.toLowerCase())) {
-      setSubcategories([...subcategories, trimmed]);
-    }
+
+    const { next, truncated } = mergeSubcategories(subcategories, items);
+    setSubcategories(next);
     setNewSubcategory('');
+    if (truncated) {
+      setFeedback({
+        type: 'error',
+        message: 'Sebahagian subkategori tidak ditambah kerana had maksimum 30 subkategori telah dicapai.',
+      });
+    }
   };
 
   const removeSubcategoryItem = (index: number) => {
@@ -114,6 +157,13 @@ export function CategoriesPage() {
       return;
     }
 
+    // Flush any un-added bulk entries still inside the textarea so nothing typed is lost
+    const pendingItems = parseBulkSubcategoryInput(newSubcategory);
+    const finalSubcategories =
+      pendingItems.length > 0
+        ? mergeSubcategories(subcategories, pendingItems).next
+        : subcategories;
+
     const derivedCode =
       code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_') ||
       name.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_');
@@ -125,7 +175,7 @@ export function CategoriesPage() {
           name,
           code: derivedCode,
           description,
-          subcategories,
+          subcategories: finalSubcategories,
           sortOrder,
         });
         setFeedback({ type: 'success', message: `Kategori "${name.trim()}" berjaya dikemas kini.` });
@@ -134,11 +184,12 @@ export function CategoriesPage() {
           name,
           code: derivedCode,
           description,
-          subcategories,
+          subcategories: finalSubcategories,
           sortOrder,
         });
         setFeedback({ type: 'success', message: `Kategori "${name.trim()}" berjaya didaftarkan.` });
       }
+      setNewSubcategory('');
       setModalOpen(false);
     } catch (err) {
       setFeedback({
@@ -172,27 +223,35 @@ export function CategoriesPage() {
     }
   };
 
+  const handleExportCategories = () => {
+    if (!family) return;
+    exportCategoriesWorkbook(categories, family.name);
+    setFeedback({
+      type: 'success',
+      message: `${categories.length} rekod kategori telah dimuat turun dalam fail Excel (.xlsx).`,
+    });
+  };
 
+  const handleImportCategoriesFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !family || !profile || !isAdmin) return;
 
-  const [syncing, setSyncing] = useState(false);
-
-  const handleSyncCategories = async () => {
-    if (!family || !profile || !isAdmin) return;
-    setSyncing(true);
+    setImportingExcel(true);
     setFeedback(null);
     try {
-      const count = await syncOfficialCategories(family, profile, categories);
+      const summary = await importCategoriesFromFile(file, family, profile, categories);
       setFeedback({
         type: 'success',
-        message: `${count} kategori rasmi telah berjaya diselaraskan dan dikemas kini ke database!`,
+        message: formatImportSummaryMessage('Kategori', summary),
       });
     } catch (err) {
       setFeedback({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Gagal menyelaraskan kategori.',
+        message: err instanceof Error ? err.message : 'Gagal memuat naik fail Excel kategori.',
       });
     } finally {
-      setSyncing(false);
+      setImportingExcel(false);
     }
   };
 
@@ -208,27 +267,47 @@ export function CategoriesPage() {
           </p>
         </div>
 
-        {isAdmin && (
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleSyncCategories}
-              disabled={syncing}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors whitespace-nowrap min-h-[40px]"
-            >
-              <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
-              <span>Selaraskan 14 Kategori Rasmi</span>
-            </button>
-            <button
-              type="button"
-              onClick={openCreateModal}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap min-h-[40px]"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Tambah Kategori</span>
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportCategories}
+            disabled={loading}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold transition-colors whitespace-nowrap min-h-[44px]"
+          >
+            <Download className="w-4 h-4 text-emerald-700" />
+            <span>Muat Turun</span>
+          </button>
+
+          {isAdmin && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleImportCategoriesFile}
+                className="hidden"
+                aria-label="Muat naik fail Excel kategori"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={importingExcel}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold transition-colors whitespace-nowrap min-h-[44px]"
+              >
+                <Upload className={`w-4 h-4 text-indigo-700 ${importingExcel ? 'animate-pulse' : ''}`} />
+                <span>{importingExcel ? 'Memuat naik...' : 'Muat Naik'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap min-h-[44px]"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Tambah Kategori</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {feedback && (
@@ -276,14 +355,14 @@ export function CategoriesPage() {
 
       {/* Bar Carian dan Penapis */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
+        <div className="relative flex-1 max-w-md w-full">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="search"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Cari nama kategori, kod atau subkategori..."
-            className="w-full pl-9 pr-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+            className="w-full pl-9 pr-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600 min-h-[44px]"
           />
         </div>
 
@@ -291,7 +370,7 @@ export function CategoriesPage() {
           <button
             type="button"
             onClick={() => setStatusFilter('AKTIF')}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap min-h-[36px] ${
               statusFilter === 'AKTIF'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -302,7 +381,7 @@ export function CategoriesPage() {
           <button
             type="button"
             onClick={() => setStatusFilter('DIARKIB')}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap min-h-[36px] ${
               statusFilter === 'DIARKIB'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -485,30 +564,44 @@ export function CategoriesPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Subkategori ({subcategories.length}/30)
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Subkategori Pukal ({subcategories.length}/30)
+                  </label>
+                  {subcategories.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSubcategories([])}
+                      className="text-[11px] font-medium text-red-600 hover:text-red-700"
+                    >
+                      Kosongkan Semua
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <textarea
+                    rows={3}
                     value={newSubcategory}
                     onChange={(e) => setNewSubcategory(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        addSubcategoryItem();
-                      }
-                    }}
-                    placeholder="Taip nama subkategori dan tekan Tambah"
-                    className="flex-1 px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                    placeholder={'Masukkan lebih daripada 2 subkategori serentak.\nPisahkan dengan baris baharu (Enter), koma (,) atau koma bertitik (;)\nContoh: Sofa, Meja Makan, Almari Baju, Katil'}
+                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                   />
-                  <button
-                    type="button"
-                    onClick={addSubcategoryItem}
-                    className="px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 whitespace-nowrap"
-                  >
-                    Tambah
-                  </button>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <p className="text-[11px] text-slate-500">
+                      Pisahkan banyak subkategori menggunakan Enter, koma (,) atau (;).
+                    </p>
+                    <button
+                      type="button"
+                      onClick={addSubcategoryItems}
+                      disabled={pendingBulkCount === 0}
+                      className="w-full sm:w-auto px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap shrink-0 min-h-[44px]"
+                    >
+                      {pendingBulkCount > 1
+                        ? `Tambah Pukal (${pendingBulkCount})`
+                        : 'Tambah Subkategori'}
+                    </button>
+                  </div>
                 </div>
 
                 {subcategories.length > 0 && (
@@ -518,11 +611,14 @@ export function CategoriesPage() {
                         key={`${sub}-${idx}`}
                         className="flex items-center justify-between px-3 py-2 text-xs text-slate-800"
                       >
-                        <span>{sub}</span>
+                        <span className="min-w-0 pr-2 break-words">
+                          <span className="text-slate-400 font-mono mr-2">{idx + 1}.</span>
+                          {sub}
+                        </span>
                         <button
                           type="button"
                           onClick={() => removeSubcategoryItem(idx)}
-                          className="text-red-600 hover:text-red-700 font-medium"
+                          className="text-red-600 hover:text-red-700 font-medium shrink-0 py-1 px-2"
                         >
                           Buang
                         </button>
@@ -536,14 +632,14 @@ export function CategoriesPage() {
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold"
+                  className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold min-h-[44px]"
                 >
                   {saving ? 'Menyimpan...' : 'Simpan Kategori'}
                 </button>

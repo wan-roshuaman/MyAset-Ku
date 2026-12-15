@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Bar,
@@ -12,6 +12,7 @@ import {
 import {
   ChevronLeft,
   ChevronRight,
+  Download,
   Edit3,
   ExternalLink,
   FileText,
@@ -25,6 +26,11 @@ import {
 import { SortableTh, toggleSort, type SortState } from '../components/SortableTh';
 import { useAuth } from '../contexts/AuthContext';
 import { subscribeAssets } from '../services/assetService';
+import {
+  exportPurchasesWorkbook,
+  formatImportSummaryMessage,
+  importPurchasesFromFile,
+} from '../services/excelDataService';
 import { subscribeCategories } from '../services/firestoreService';
 import {
   createPurchase,
@@ -99,7 +105,7 @@ export function PurchasesPage() {
         set.add(p.receiptNumber.trim());
       }
     });
-    return Array.from(set).sort();
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'ms'));
   }, [purchases]);
   const [purchaseSort, setPurchaseSort] = useState<SortState<PurchaseSortKey>>({
     key: 'purchaseDate',
@@ -119,6 +125,8 @@ export function PurchasesPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<Purchase | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [importingExcel, setImportingExcel] = useState(false);
+  const excelInputRef = useRef<HTMLInputElement>(null);
   const [formError, setFormError] = useState('');
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error' | 'warning';
@@ -257,7 +265,15 @@ export function PurchasesPage() {
         if (resolvedCat !== categoryFilter) return false;
       }
       if (paymentFilter !== 'SEMUA' && (p.paymentMethod || '') !== paymentFilter) return false;
-      if (receiptFilter !== 'SEMUA' && (p.receiptNumber || '') !== receiptFilter) return false;
+      if (receiptFilter === 'ADA_RESIT') {
+        if (!(p.receiptNumber && p.receiptNumber.trim()) && !p.receiptUrl) return false;
+      } else if (receiptFilter === 'ADA_FAIL') {
+        if (!p.receiptUrl) return false;
+      } else if (receiptFilter === 'TIADA_RESIT') {
+        if ((p.receiptNumber && p.receiptNumber.trim()) || p.receiptUrl) return false;
+      } else if (receiptFilter !== 'SEMUA') {
+        if ((p.receiptNumber || '').trim() !== receiptFilter) return false;
+      }
       if (!q) return true;
       const catName = getCategoryName(p);
       const linkedAssetName = p.assetId ? assetMap.get(p.assetId)?.name || '' : '';
@@ -296,7 +312,7 @@ export function PurchasesPage() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, monthFilter, yearFilter, categoryFilter, paymentFilter, pageSize, purchaseSort]);
+  }, [searchTerm, monthFilter, yearFilter, categoryFilter, paymentFilter, receiptFilter, pageSize, purchaseSort]);
 
   const totalPages = Math.max(1, Math.ceil(sortedPurchases.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -580,6 +596,54 @@ export function PurchasesPage() {
     }
   };
 
+  const handleExportPurchases = () => {
+    if (!family) return;
+    const hasCustomFilter = Boolean(
+      searchTerm.trim() ||
+        monthFilter ||
+        categoryFilter !== 'SEMUA' ||
+        paymentFilter !== 'SEMUA' ||
+        receiptFilter !== 'SEMUA' ||
+        yearFilter !== String(new Date().getFullYear())
+    );
+    const listToExport = hasCustomFilter ? filteredPurchases : purchases;
+    exportPurchasesWorkbook(listToExport, categories, assets, family.name);
+    setFeedback({
+      type: 'success',
+      message: `${listToExport.length} rekod pembelian telah dimuat turun dalam fail Excel (.xlsx).`,
+    });
+  };
+
+  const handleImportPurchasesFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !family || !profile) return;
+
+    setImportingExcel(true);
+    setFeedback(null);
+    try {
+      const summaryRes = await importPurchasesFromFile(
+        file,
+        family,
+        profile,
+        purchases,
+        categories,
+        assets
+      );
+      setFeedback({
+        type: summaryRes.skipped > 0 ? 'warning' : 'success',
+        message: formatImportSummaryMessage('Rekod Pembelian', summaryRes),
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Gagal memuat naik fail Excel pembelian.',
+      });
+    } finally {
+      setImportingExcel(false);
+    }
+  };
+
   if (!family || !profile) return null;
 
   const startIndex = filteredPurchases.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
@@ -595,7 +659,33 @@ export function PurchasesPage() {
             Rekod transaksi pembelian keluarga dalam RM, muat naik resit dan pantau perbelanjaan bulanan serta tahunan.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportPurchases}
+            disabled={loading}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+          >
+            <Download className="w-4 h-4 text-emerald-700" />
+            <span>Muat Turun</span>
+          </button>
+          <input
+            ref={excelInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            onChange={handleImportPurchasesFile}
+            className="hidden"
+            aria-label="Muat naik fail Excel pembelian"
+          />
+          <button
+            type="button"
+            onClick={() => excelInputRef.current?.click()}
+            disabled={importingExcel}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+          >
+            <Upload className={`w-4 h-4 text-indigo-700 ${importingExcel ? 'animate-pulse' : ''}`} />
+            <span>{importingExcel ? 'Memuat naik...' : 'Muat Naik'}</span>
+          </button>
           {isAdmin && (
             <>
               <button
@@ -713,8 +803,8 @@ export function PurchasesPage() {
         <>
           {/* Filter Bar */}
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-              <div className="md:col-span-4 relative">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+              <div className="sm:col-span-2 lg:col-span-6 relative">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
@@ -725,7 +815,7 @@ export function PurchasesPage() {
                 />
               </div>
 
-              <div className="md:col-span-2">
+              <div className="lg:col-span-3">
                 <select
                   aria-label="Tapis tahun pembelian"
                   value={yearFilter}
@@ -744,7 +834,7 @@ export function PurchasesPage() {
                 </select>
               </div>
 
-              <div className="md:col-span-2">
+              <div className="lg:col-span-3">
                 <input
                   type="month"
                   aria-label="Tapis bulan pembelian"
@@ -754,7 +844,7 @@ export function PurchasesPage() {
                 />
               </div>
 
-              <div className="md:col-span-2">
+              <div className="lg:col-span-4">
                 <select
                   aria-label="Tapis kategori pembelian"
                   value={categoryFilter}
@@ -770,17 +860,36 @@ export function PurchasesPage() {
                 </select>
               </div>
 
-              <div className="md:col-span-2">
+              <div className="lg:col-span-4">
                 <select
                   aria-label="Tapis kaedah bayaran"
                   value={paymentFilter}
                   onChange={(e) => setPaymentFilter(e.target.value)}
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 min-h-[44px]"
                 >
-                  <option value="SEMUA">Semua Kaedah</option>
+                  <option value="SEMUA">Semua Kaedah Bayaran</option>
                   {PAYMENT_METHODS.map((pm) => (
                     <option key={pm} value={pm}>
                       {pm}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="lg:col-span-4">
+                <select
+                  aria-label="Tapis mengikut resit"
+                  value={receiptFilter}
+                  onChange={(e) => setReceiptFilter(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 min-h-[44px]"
+                >
+                  <option value="SEMUA">Semua Resit</option>
+                  <option value="ADA_RESIT">Ada No. atau Fail Resit</option>
+                  <option value="ADA_FAIL">Ada Fail Resit Dilampirkan</option>
+                  <option value="TIADA_RESIT">Tiada Resit</option>
+                  {availableReceipts.map((rc) => (
+                    <option key={rc} value={rc}>
+                      No. Resit: {rc}
                     </option>
                   ))}
                 </select>
@@ -798,7 +907,12 @@ export function PurchasesPage() {
                   {formatRM(filteredTotalAmount)}
                 </span>
               </div>
-              {(searchTerm || monthFilter || categoryFilter !== 'SEMUA' || paymentFilter !== 'SEMUA') && (
+              {(searchTerm ||
+                monthFilter ||
+                categoryFilter !== 'SEMUA' ||
+                paymentFilter !== 'SEMUA' ||
+                receiptFilter !== 'SEMUA' ||
+                yearFilter !== 'SEMUA') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -806,6 +920,7 @@ export function PurchasesPage() {
                     setMonthFilter('');
                     setCategoryFilter('SEMUA');
                     setPaymentFilter('SEMUA');
+                    setReceiptFilter('SEMUA');
                     setYearFilter('SEMUA');
                   }}
                   className="text-xs font-medium text-emerald-700 hover:underline"
@@ -999,6 +1114,7 @@ export function PurchasesPage() {
                         </div>
                         <div>
                           {p.quantity} unit × {formatRM(p.unitPrice)} · {p.paymentMethod || '-'}
+                          {p.receiptNumber ? ` · No. Resit: ${p.receiptNumber}` : ''}
                         </div>
                         {linkedAsset && (
                           <div>
@@ -1025,18 +1141,34 @@ export function PurchasesPage() {
                             <span>Buka Resit</span>
                           </a>
                         ) : (
-                          <span className="text-xs text-slate-400">Tiada resit dilampirkan</span>
+                          <span className="text-xs text-slate-400">
+                            {p.receiptNumber ? `No. Resit: ${p.receiptNumber}` : 'Tiada resit dilampirkan'}
+                          </span>
                         )}
 
                         {canEdit && (
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(p)}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 min-h-[44px]"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            <span>Sunting</span>
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(p)}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 min-h-[44px]"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Sunting</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeleteMode('ITEM');
+                                setTargetPurchase(p);
+                                setDeleteError('');
+                              }}
+                              className="inline-flex items-center justify-center p-2.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 min-h-[44px]"
+                              aria-label="Padam item"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -1092,7 +1224,7 @@ export function PurchasesPage() {
       ) : (
         /* Laporan Bulanan & Tahunan */
         <div className="space-y-6">
-          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4 min-w-0">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
@@ -1140,116 +1272,120 @@ export function PurchasesPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Jadual Bulanan */}
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden min-w-0">
               <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50">
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
                   Pecahan Bulanan ({reportYear})
                 </h3>
               </div>
-              <table className="w-full text-xs text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <SortableTh
-                      label="Bulan"
-                      sortKey="monthIndex"
-                      currentSort={monthlySort}
-                      onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k))}
-                      className="py-2.5"
-                    />
-                    <SortableTh
-                      label="Transaksi"
-                      sortKey="bilangan"
-                      align="right"
-                      currentSort={monthlySort}
-                      onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k, 'desc'))}
-                      className="py-2.5"
-                    />
-                    <SortableTh
-                      label="Jumlah (RM)"
-                      sortKey="jumlah"
-                      align="right"
-                      currentSort={monthlySort}
-                      onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k, 'desc'))}
-                      className="py-2.5"
-                    />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {sortedMonthlyBreakdown.map((m) => (
-                    <tr key={m.monthKey}>
-                      <td className="py-2.5 px-4 font-medium text-slate-800">{m.bulan}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600">
-                        {m.bilangan}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
-                        {formatRM(m.jumlah)}
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left border-collapse whitespace-nowrap">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500">
+                      <SortableTh
+                        label="Bulan"
+                        sortKey="monthIndex"
+                        currentSort={monthlySort}
+                        onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k))}
+                        className="py-2.5"
+                      />
+                      <SortableTh
+                        label="Transaksi"
+                        sortKey="bilangan"
+                        align="right"
+                        currentSort={monthlySort}
+                        onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k, 'desc'))}
+                        className="py-2.5"
+                      />
+                      <SortableTh
+                        label="Jumlah (RM)"
+                        sortKey="jumlah"
+                        align="right"
+                        currentSort={monthlySort}
+                        onSort={(k) => setMonthlySort((prev) => toggleSort(prev, k, 'desc'))}
+                        className="py-2.5"
+                      />
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {sortedMonthlyBreakdown.map((m) => (
+                      <tr key={m.monthKey}>
+                        <td className="py-2.5 px-4 font-medium text-slate-800">{m.bulan}</td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600">
+                          {m.bilangan}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
+                          {formatRM(m.jumlah)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             {/* Jadual Tahunan */}
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden self-start">
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden self-start min-w-0">
               <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50">
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
                   Ringkasan Tahunan
                 </h3>
               </div>
-              <table className="w-full text-xs text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <SortableTh
-                      label="Tahun"
-                      sortKey="tahun"
-                      currentSort={yearlySort}
-                      onSort={(k) => setYearlySort((prev) => toggleSort(prev, k, 'desc'))}
-                      className="py-2.5"
-                    />
-                    <SortableTh
-                      label="Transaksi"
-                      sortKey="bilangan"
-                      align="right"
-                      currentSort={yearlySort}
-                      onSort={(k) => setYearlySort((prev) => toggleSort(prev, k, 'desc'))}
-                      className="py-2.5"
-                    />
-                    <SortableTh
-                      label="Purata / Bulan"
-                      sortKey="purataBulanan"
-                      align="right"
-                      currentSort={yearlySort}
-                      onSort={(k) => setYearlySort((prev) => toggleSort(prev, k, 'desc'))}
-                      className="py-2.5"
-                    />
-                    <SortableTh
-                      label="Jumlah (RM)"
-                      sortKey="jumlah"
-                      align="right"
-                      currentSort={yearlySort}
-                      onSort={(k) => setYearlySort((prev) => toggleSort(prev, k, 'desc'))}
-                      className="py-2.5"
-                    />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {yearlyBreakdown.map((y) => (
-                    <tr key={y.tahun}>
-                      <td className="py-2.5 px-4 font-mono font-semibold text-slate-900">{y.tahun}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600">
-                        {y.bilangan}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600">
-                        {formatRM(y.purataBulanan)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-emerald-700">
-                        {formatRM(y.jumlah)}
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left border-collapse whitespace-nowrap">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500">
+                      <SortableTh
+                        label="Tahun"
+                        sortKey="tahun"
+                        currentSort={yearlySort}
+                        onSort={(k) => setYearlySort((prev) => toggleSort(prev, k, 'desc'))}
+                        className="py-2.5"
+                      />
+                      <SortableTh
+                        label="Transaksi"
+                        sortKey="bilangan"
+                        align="right"
+                        currentSort={yearlySort}
+                        onSort={(k) => setYearlySort((prev) => toggleSort(prev, k, 'desc'))}
+                        className="py-2.5"
+                      />
+                      <SortableTh
+                        label="Purata / Bulan"
+                        sortKey="purataBulanan"
+                        align="right"
+                        currentSort={yearlySort}
+                        onSort={(k) => setYearlySort((prev) => toggleSort(prev, k, 'desc'))}
+                        className="py-2.5"
+                      />
+                      <SortableTh
+                        label="Jumlah (RM)"
+                        sortKey="jumlah"
+                        align="right"
+                        currentSort={yearlySort}
+                        onSort={(k) => setYearlySort((prev) => toggleSort(prev, k, 'desc'))}
+                        className="py-2.5"
+                      />
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {yearlyBreakdown.map((y) => (
+                      <tr key={y.tahun}>
+                        <td className="py-2.5 px-4 font-mono font-semibold text-slate-900">{y.tahun}</td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600">
+                          {y.bilangan}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600">
+                          {formatRM(y.purataBulanan)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-emerald-700">
+                          {formatRM(y.jumlah)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
@@ -1475,7 +1611,7 @@ export function PurchasesPage() {
                     Muat Naik Resit (Gambar atau PDF, maks 5MB)
                   </label>
                   <div className="border border-dashed border-slate-300 rounded-lg p-3.5 bg-slate-50/60 space-y-2">
-                    <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer min-h-[40px]">
+                    <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer min-h-[44px]">
                       <Upload className="w-4 h-4 text-slate-500" />
                       <span>{receiptFile ? 'Tukar Fail Resit' : 'Pilih Fail Resit'}</span>
                       <input
@@ -1562,8 +1698,8 @@ export function PurchasesPage() {
 
       {/* Delete Item Confirmation Modal */}
       {deleteMode === 'ITEM' && targetPurchase && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 no-print">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 no-print overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-xl border border-slate-200">
             <h3 className="font-display text-base font-bold text-slate-900">
               Sahkan Pemadaman Rekod Pembelian
             </h3>
@@ -1571,11 +1707,11 @@ export function PurchasesPage() {
               Adakah anda pasti ingin memadamkan rekod pembelian <strong className="text-slate-900">{targetPurchase.itemName}</strong> ({targetPurchase.purchaseCode})?
             </p>
             {deleteError && <div className="p-3 rounded-lg bg-red-50 text-red-700 text-xs">{deleteError}</div>}
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 sm:gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => setDeleteMode(null)}
-                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="w-full sm:w-auto px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
               >
                 Batal
               </button>
@@ -1583,7 +1719,7 @@ export function PurchasesPage() {
                 type="button"
                 onClick={handleDeleteItem}
                 disabled={deleteSubmitting}
-                className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm"
+                className="w-full sm:w-auto px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm min-h-[44px]"
               >
                 {deleteSubmitting ? 'Memadam...' : 'Ya, Padam'}
               </button>
@@ -1594,8 +1730,8 @@ export function PurchasesPage() {
 
       {/* Delete By Receipt Modal (Password Required) */}
       {deleteMode === 'RECEIPT' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 no-print">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 no-print overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-xl border border-slate-200">
             <h3 className="font-display text-base font-bold text-slate-900">
               Padam Semua Pembelian Mengikut No. Resit
             </h3>
@@ -1605,7 +1741,7 @@ export function PurchasesPage() {
                 <select
                   value={targetReceiptNumber}
                   onChange={(e) => setTargetReceiptNumber(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg mb-2"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg mb-2 bg-white min-h-[44px]"
                 >
                   <option value="">-- Pilih No. Resit --</option>
                   {availableReceipts.map((rc) => (
@@ -1617,7 +1753,7 @@ export function PurchasesPage() {
                   value={targetReceiptNumber}
                   onChange={(e) => setTargetReceiptNumber(e.target.value)}
                   placeholder="Atau taip No. Resit..."
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono min-h-[44px]"
                   required
                 />
               </div>
@@ -1628,23 +1764,23 @@ export function PurchasesPage() {
                   value={deletePassword}
                   onChange={(e) => setDeletePassword(e.target.value)}
                   placeholder="Masukkan kata laluan..."
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg min-h-[44px]"
                   required
                 />
               </div>
               {deleteError && <div className="p-3 rounded-lg bg-red-50 text-red-700 text-xs">{deleteError}</div>}
-              <div className="flex items-center justify-end gap-3 pt-2">
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 sm:gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setDeleteMode(null)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  className="w-full sm:w-auto px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={deleteSubmitting}
-                  className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm"
+                  className="w-full sm:w-auto px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm min-h-[44px]"
                 >
                   {deleteSubmitting ? 'Memadam...' : 'Padam Mengikut Resit'}
                 </button>
@@ -1656,8 +1792,8 @@ export function PurchasesPage() {
 
       {/* Delete By Category Modal (Password Required) */}
       {deleteMode === 'CATEGORY' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 no-print">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 no-print overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-xl border border-slate-200">
             <h3 className="font-display text-base font-bold text-slate-900">
               Padam Semua Pembelian Mengikut Kategori
             </h3>
@@ -1667,7 +1803,7 @@ export function PurchasesPage() {
                 <select
                   value={targetCategoryId}
                   onChange={(e) => setTargetCategoryId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white min-h-[44px]"
                   required
                 >
                   <option value="">-- Pilih Kategori yang Ada Rekod --</option>
@@ -1686,23 +1822,23 @@ export function PurchasesPage() {
                   value={deletePassword}
                   onChange={(e) => setDeletePassword(e.target.value)}
                   placeholder="Masukkan kata laluan..."
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg min-h-[44px]"
                   required
                 />
               </div>
               {deleteError && <div className="p-3 rounded-lg bg-red-50 text-red-700 text-xs">{deleteError}</div>}
-              <div className="flex items-center justify-end gap-3 pt-2">
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 sm:gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setDeleteMode(null)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  className="w-full sm:w-auto px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 min-h-[44px]"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={deleteSubmitting}
-                  className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm"
+                  className="w-full sm:w-auto px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm min-h-[44px]"
                 >
                   {deleteSubmitting ? 'Memadam...' : 'Padam Mengikut Kategori'}
                 </button>

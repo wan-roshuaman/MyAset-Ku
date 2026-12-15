@@ -1,19 +1,26 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Bell,
   CheckCircle2,
   Clock,
+  Download,
   Edit3,
   Plus,
   RefreshCw,
   Search,
   ShieldAlert,
+  Upload,
   Wrench,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { subscribeAssets } from '../services/assetService';
+import {
+  exportRemindersWorkbook,
+  formatImportSummaryMessage,
+  importRemindersFromFile,
+} from '../services/excelDataService';
 import { subscribeSystemSettings, updateSystemSettings } from '../services/firestoreService';
 import {
   createReminder,
@@ -107,13 +114,15 @@ export function RemindersPage() {
   const [priorityFilter, setPriorityFilter] = useState<'SEMUA' | ReminderPriority>('SEMUA');
 
   const [syncingAlerts, setSyncingAlerts] = useState(false);
+  const [importingExcel, setImportingExcel] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingReminder, setEditingReminder] = useState<Reminder | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [feedback, setFeedback] = useState<{
-    type: 'success' | 'error';
+    type: 'success' | 'error' | 'warning';
     message: string;
   } | null>(null);
 
@@ -124,6 +133,9 @@ export function RemindersPage() {
   const [priority, setPriority] = useState<ReminderPriority>('SEDERHANA');
   const [status, setStatus] = useState<ReminderStatus>('BELUM_SELESAI');
   const [description, setDescription] = useState('');
+  const [addingCustomTitle, setAddingCustomTitle] = useState(false);
+  const [customTitleInput, setCustomTitleInput] = useState('');
+  const [savingCustomTitle, setSavingCustomTitle] = useState(false);
 
   const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'FAMILY_ADMIN';
 
@@ -292,6 +304,8 @@ export function RemindersPage() {
     setPriority('SEDERHANA');
     setStatus('BELUM_SELESAI');
     setDescription('');
+    setAddingCustomTitle(false);
+    setCustomTitleInput('');
     setFormError('');
     setModalOpen(true);
   };
@@ -304,8 +318,54 @@ export function RemindersPage() {
     setPriority(r.priority);
     setStatus(r.status);
     setDescription(r.description || '');
+    setAddingCustomTitle(false);
+    setCustomTitleInput('');
     setFormError('');
     setModalOpen(true);
+  };
+
+  const handleSaveCustomTitle = async () => {
+    if (!family || !profile) return;
+    const trimmed = customTitleInput.trim();
+    if (trimmed.length < 2) {
+      setFormError('Tajuk peringatan baharu mestilah sekurang-kurangnya 2 aksara.');
+      return;
+    }
+    const currentList = settings?.customReminderTitles || [];
+    if (allReminderTitles.some((t) => t.toLowerCase() === trimmed.toLowerCase())) {
+      const matched = allReminderTitles.find((t) => t.toLowerCase() === trimmed.toLowerCase()) || trimmed;
+      setTitle(matched);
+      setAddingCustomTitle(false);
+      setCustomTitleInput('');
+      return;
+    }
+    setSavingCustomTitle(true);
+    setFormError('');
+    try {
+      const updated = [...currentList, trimmed];
+      await updateSystemSettings(
+        family.id,
+        {
+          warrantyAlertDays: settings?.warrantyAlertDays ?? 30,
+          serviceAlertDays: settings?.serviceAlertDays ?? 14,
+          enableAuditTrail: settings?.enableAuditTrail ?? true,
+          customReminderTitles: updated,
+        },
+        profile,
+        family.ownerUid
+      );
+      setTitle(trimmed);
+      setAddingCustomTitle(false);
+      setCustomTitleInput('');
+      setFeedback({
+        type: 'success',
+        message: `Tajuk baharu "${trimmed}" berjaya ditambah.`,
+      });
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Gagal menyimpan tajuk baharu.');
+    } finally {
+      setSavingCustomTitle(false);
+    }
   };
 
   const handleSubmitModal = async (e: React.FormEvent) => {
@@ -354,6 +414,38 @@ export function RemindersPage() {
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleExportReminders = () => {
+    if (!family) return;
+    exportRemindersWorkbook(reminders, assets, family.name);
+    setFeedback({
+      type: 'success',
+      message: `${reminders.length} rekod peringatan telah dimuat turun dalam fail Excel (.xlsx).`,
+    });
+  };
+
+  const handleImportRemindersFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !family || !profile) return;
+
+    setImportingExcel(true);
+    setFeedback(null);
+    try {
+      const summary = await importRemindersFromFile(file, family, profile, reminders, assets);
+      setFeedback({
+        type: summary.skipped > 0 ? 'warning' : 'success',
+        message: formatImportSummaryMessage('Peringatan', summary),
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Gagal memuat naik fail Excel peringatan.',
+      });
+    } finally {
+      setImportingExcel(false);
     }
   };
 
@@ -438,7 +530,7 @@ export function RemindersPage() {
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleQuickComplete(r)}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold min-h-[40px]"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold min-h-[44px]"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           <span>Selesai</span>
@@ -447,7 +539,7 @@ export function RemindersPage() {
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleQuickPostpone(r)}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-medium min-h-[40px]"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-medium min-h-[44px]"
                         >
                           <Clock className="w-3.5 h-3.5" />
                           <span>Tunda +7 Hari</span>
@@ -458,7 +550,7 @@ export function RemindersPage() {
                       <button
                         type="button"
                         onClick={() => openEditModal(r)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-medium min-h-[40px]"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-medium min-h-[44px]"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                         <span>Sunting</span>
@@ -488,6 +580,32 @@ export function RemindersPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportReminders}
+            disabled={loading}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+          >
+            <Download className="w-4 h-4 text-emerald-700" />
+            <span>Muat Turun</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            onChange={handleImportRemindersFile}
+            className="hidden"
+            aria-label="Muat naik fail Excel peringatan"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={importingExcel}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+          >
+            <Upload className={`w-4 h-4 text-indigo-700 ${importingExcel ? 'animate-pulse' : ''}`} />
+            <span>{importingExcel ? 'Memuat naik...' : 'Muat Naik'}</span>
+          </button>
           {unsavedAlerts.length > 0 && (
             <button
               type="button"
@@ -516,7 +634,9 @@ export function RemindersPage() {
           className={`p-3.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-3 ${
             feedback.type === 'success'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-red-50 border-red-200 text-red-700'
+              : feedback.type === 'warning'
+                ? 'bg-amber-50 border-amber-200 text-amber-800'
+                : 'bg-red-50 border-red-200 text-red-700'
           }`}
         >
           <span>{feedback.message}</span>
@@ -767,50 +887,56 @@ export function RemindersPage() {
                   <label className="block text-xs font-semibold text-slate-700">
                     Tajuk Peringatan <span className="text-red-600">*</span>
                   </label>
-                  {isAdmin && (
+                  {isAdmin && !addingCustomTitle && (
                     <button
                       type="button"
                       onClick={() => {
-                        const custom = prompt('Masukkan tajuk peringatan baharu:');
-                        if (custom && custom.trim()) {
-                          const currentList = settings?.customReminderTitles || [];
-                          const trimmed = custom.trim();
-                          if (!currentList.includes(trimmed)) {
-                            const updated = [...currentList, trimmed];
-                            updateSystemSettings(
-                              family.id,
-                              {
-                                warrantyAlertDays: settings?.warrantyAlertDays ?? 30,
-                                serviceAlertDays: settings?.serviceAlertDays ?? 14,
-                                enableAuditTrail: settings?.enableAuditTrail ?? true,
-                                customReminderTitles: updated,
-                              },
-                              profile,
-                              family.ownerUid
-                            )
-                              .then(() => {
-                                setTitle(trimmed);
-                                setFeedback({
-                                  type: 'success',
-                                  message: `Tajuk baharu "${trimmed}" berjaya ditambah.`,
-                                });
-                              })
-                              .catch((err) => {
-                                setFormError(
-                                  err instanceof Error ? err.message : 'Gagal menyimpan tajuk baharu'
-                                );
-                              });
-                          } else {
-                            setTitle(trimmed);
-                          }
-                        }
+                        setAddingCustomTitle(true);
+                        setCustomTitleInput('');
                       }}
-                      className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                      className="text-xs font-semibold text-emerald-700 hover:underline py-1"
                     >
                       + Tambah Tajuk Baharu
                     </button>
                   )}
                 </div>
+
+                {addingCustomTitle && (
+                  <div className="mb-2.5 p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+                    <label className="block text-[11px] font-semibold text-slate-700">
+                      Masukkan Tajuk Peringatan Baharu
+                    </label>
+                    <input
+                      type="text"
+                      value={customTitleInput}
+                      onChange={(e) => setCustomTitleInput(e.target.value)}
+                      placeholder="cth: Servis Penapis Kolam / Pembersihan Tangki"
+                      maxLength={120}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 min-h-[44px]"
+                    />
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddingCustomTitle(false);
+                          setCustomTitleInput('');
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 min-h-[40px]"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingCustomTitle}
+                        onClick={handleSaveCustomTitle}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold min-h-[40px]"
+                      >
+                        {savingCustomTitle ? 'Menyimpan...' : 'Simpan Tajuk'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <select
                   required
                   value={title}

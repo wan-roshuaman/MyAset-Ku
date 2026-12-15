@@ -2,7 +2,6 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 
@@ -200,14 +199,27 @@ Pastikan output adalah JSON murni tanpa markdown backticks tambahan dengan struk
 
   const distDir = path.resolve(process.cwd(), 'dist');
   const distIndex = path.join(distDir, 'index.html');
-  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distIndex);
+  const isProdEnv =
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.env.K_SERVICE) ||
+    process.env.npm_lifecycle_event === 'start';
+  const useProdStatic = isProdEnv && fs.existsSync(distIndex);
 
-  if (isProd) {
+  if (useProdStatic) {
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(distIndex);
+    const htmlContent = fs.readFileSync(distIndex, 'utf8');
+    const prefixMatch = htmlContent.match(/src="(\/[^"]+)\/assets\//);
+    if (prefixMatch && prefixMatch[1]) {
+      app.use(prefixMatch[1], express.static(distDir));
+    }
+    app.get('*', (req, res) => {
+      if (req.path.includes('/assets/') || /\.(js|css|map|png|jpg|jpeg|svg|ico|woff2?)$/i.test(req.path)) {
+        return res.status(404).send('Not found');
+      }
+      return res.sendFile(distIndex);
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -217,7 +229,7 @@ Pastikan output adalah JSON murni tanpa markdown backticks tambahan dengan struk
 
   const port = Number(process.env.PORT || 3000);
   app.listen(port, '0.0.0.0', () => {
-    console.log(`Server running on port ${port} (${isProd ? 'production' : 'development'})`);
+    console.log(`Server running on port ${port} (${useProdStatic ? 'production' : 'development'})`);
   });
 }
 

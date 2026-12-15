@@ -415,7 +415,7 @@ service cloud.firestore {
 
       allow delete: if isValidId(uid) && isVerifiedUser() &&
         isFamilyAdmin(existing().familyId) &&
-        uid.matches('^usr_.*$') &&
+        existing().role != 'SUPER_ADMIN' &&
         uid != request.auth.uid;
     }
 

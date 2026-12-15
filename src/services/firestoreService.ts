@@ -377,7 +377,19 @@ export async function deleteUserProfileRecord(
     if (familySnap.exists()) {
       const fam = familySnap.data();
       const memberUids = (fam.memberUids || []).filter((id: string) => id !== targetUser.uid);
-      await updateDoc(familyRef, { memberUids, updatedAt: serverTimestamp() });
+      if (memberUids.length > 0) {
+        await updateDoc(familyRef, { memberUids, updatedAt: serverTimestamp() });
+      }
+    }
+
+    const settingsRef = doc(db, 'systemSettings', targetUser.familyId);
+    const settingsSnap = await getDoc(settingsRef);
+    if (settingsSnap.exists()) {
+      const st = settingsSnap.data();
+      const memberUids = (st.memberUids || []).filter((id: string) => id !== targetUser.uid);
+      if (memberUids.length > 0) {
+        await updateDoc(settingsRef, { memberUids, updatedAt: serverTimestamp() });
+      }
     }
 
     await addDoc(collection(db, 'auditLogs'), {

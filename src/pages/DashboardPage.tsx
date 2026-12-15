@@ -337,8 +337,8 @@ export function DashboardPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-full sm:w-auto">
             {(
               [
                 { id: 'HARI_INI', label: 'Hari ini' },
@@ -351,7 +351,7 @@ export function DashboardPage() {
                 key={item.id}
                 type="button"
                 onClick={() => setPreset(item.id)}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`flex-1 sm:flex-none text-center px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap min-h-[36px] ${
                   preset === item.id
                     ? 'bg-white text-slate-900 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
@@ -363,21 +363,21 @@ export function DashboardPage() {
           </div>
 
           {preset === 'TERSUI' && (
-            <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5">
-              <Calendar className="w-3.5 h-3.5 text-slate-400" />
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-2 w-full sm:w-auto">
+              <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0 hidden sm:block" />
               <input
                 type="date"
                 value={customStart}
                 onChange={(e) => setCustomStart(e.target.value)}
-                className="text-xs font-mono text-slate-800 focus:outline-none"
+                className="flex-1 min-w-0 text-xs font-mono text-slate-800 focus:outline-none min-h-[32px]"
                 aria-label="Tarikh mula"
               />
-              <span className="text-xs text-slate-400">–</span>
+              <span className="text-xs text-slate-400 shrink-0">–</span>
               <input
                 type="date"
                 value={customEnd}
                 onChange={(e) => setCustomEnd(e.target.value)}
-                className="text-xs font-mono text-slate-800 focus:outline-none"
+                className="flex-1 min-w-0 text-xs font-mono text-slate-800 focus:outline-none min-h-[32px]"
                 aria-label="Tarikh akhir"
               />
             </div>
@@ -621,7 +621,7 @@ export function DashboardPage() {
       {/* 6 Carta Analitik */}
       <section aria-label="Analisis Carta" className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Carta 1: Perbelanjaan Mengikut Bulan */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 min-w-0">
           <h3 className="font-display text-sm font-bold text-slate-900 mb-1">
             Perbelanjaan Mengikut Bulan
           </h3>
@@ -647,7 +647,7 @@ export function DashboardPage() {
         </div>
 
         {/* Carta 2: Perbelanjaan Mengikut Kategori */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 min-w-0">
           <h3 className="font-display text-sm font-bold text-slate-900 mb-1">
             Perbelanjaan Mengikut Kategori
           </h3>
@@ -658,7 +658,7 @@ export function DashboardPage() {
               description="Tiada transaksi pembelian atau servis berkait kategori dalam julat tarikh yang dipilih."
             />
           ) : (
-            <div className="h-60">
+            <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
@@ -667,8 +667,8 @@ export function DashboardPage() {
                     nameKey="name"
                     cx="50%"
                     cy="50%"
-                    innerRadius={52}
-                    outerRadius={84}
+                    innerRadius={44}
+                    outerRadius={76}
                     paddingAngle={2}
                   >
                     {categorySpendData.map((_, idx) => (
@@ -684,7 +684,7 @@ export function DashboardPage() {
         </div>
 
         {/* Carta 3: Kos Pembelian Berbanding Kos Penyelenggaraan */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 min-w-0">
           <h3 className="font-display text-sm font-bold text-slate-900 mb-1">
             Kos Pembelian Berbanding Kos Penyelenggaraan
           </h3>
@@ -712,7 +712,7 @@ export function DashboardPage() {
         </div>
 
         {/* Carta 4: Trend Penggunaan Aset */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 min-w-0">
           <h3 className="font-display text-sm font-bold text-slate-900 mb-1">
             Trend Penggunaan Aset
           </h3>
@@ -745,7 +745,7 @@ export function DashboardPage() {
         </div>
 
         {/* Carta 5: Rekod Servis Kenderaan */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 min-w-0">
           <h3 className="font-display text-sm font-bold text-slate-900 mb-1">
             Rekod Servis Kenderaan
           </h3>
@@ -771,7 +771,7 @@ export function DashboardPage() {
         </div>
 
         {/* Carta 6: Kekerapan Pertukaran Tong Gas */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 min-w-0">
           <h3 className="font-display text-sm font-bold text-slate-900 mb-1">
             Kekerapan Pertukaran Tong Gas
           </h3>

@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Calendar,
   Car,
   ChevronLeft,
   ChevronRight,
+  Download,
   Edit3,
   ExternalLink,
   FileText,
@@ -18,6 +19,11 @@ import {
 import { SortableTh, toggleSort, type SortState } from '../components/SortableTh';
 import { useAuth } from '../contexts/AuthContext';
 import { subscribeAssets } from '../services/assetService';
+import {
+  exportMaintenanceWorkbook,
+  formatImportSummaryMessage,
+  importMaintenanceFromFile,
+} from '../services/excelDataService';
 import { subscribeCategories } from '../services/firestoreService';
 import {
   createMaintenance,
@@ -72,6 +78,8 @@ export function MaintenancePage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<MaintenanceRecord | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [importingExcel, setImportingExcel] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [formError, setFormError] = useState('');
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error' | 'warning';
@@ -422,6 +430,42 @@ export function MaintenancePage() {
     }
   };
 
+  const handleExportMaintenance = () => {
+    if (!family) return;
+    const hasCustomFilter = Boolean(
+      activeTab !== 'SEMUA' || searchTerm.trim() || assetFilter !== 'SEMUA' || yearFilter !== 'SEMUA'
+    );
+    const listToExport = hasCustomFilter ? filteredRecords : records;
+    exportMaintenanceWorkbook(listToExport, assets, family.name);
+    setFeedback({
+      type: 'success',
+      message: `${listToExport.length} rekod servis & penyelenggaraan telah dimuat turun dalam fail Excel (.xlsx).`,
+    });
+  };
+
+  const handleImportMaintenanceFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !family || !profile) return;
+
+    setImportingExcel(true);
+    setFeedback(null);
+    try {
+      const summaryRes = await importMaintenanceFromFile(file, family, profile, records, assets);
+      setFeedback({
+        type: summaryRes.skipped > 0 ? 'warning' : 'success',
+        message: formatImportSummaryMessage('Servis & Penyelenggaraan', summaryRes),
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Gagal memuat naik fail Excel servis.',
+      });
+    } finally {
+      setImportingExcel(false);
+    }
+  };
+
   if (!family || !profile) return null;
 
   const selectedModalAsset = assetMap.get(assetId);
@@ -445,15 +489,43 @@ export function MaintenancePage() {
             Rekod sejarah servis peralatan elektrik, kereta, motosikal dan kelengkapan rumah beserta odometer serta jadual servis seterusnya.
           </p>
         </div>
-        <button
-          type="button"
-          disabled={linkableAssets.length === 0}
-          onClick={() => openCreateModal()}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap min-h-[44px] self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Rekod Servis Baharu</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={handleExportMaintenance}
+            disabled={loading}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+          >
+            <Download className="w-4 h-4 text-emerald-700" />
+            <span>Muat Turun</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            onChange={handleImportMaintenanceFile}
+            className="hidden"
+            aria-label="Muat naik fail Excel servis"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={importingExcel}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+          >
+            <Upload className={`w-4 h-4 text-indigo-700 ${importingExcel ? 'animate-pulse' : ''}`} />
+            <span>{importingExcel ? 'Memuat naik...' : 'Muat Naik'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={linkableAssets.length === 0}
+            onClick={() => openCreateModal()}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap min-h-[44px]"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Rekod Servis Baharu</span>
+          </button>
+        </div>
       </div>
 
       {linkableAssets.length === 0 && !loading && (
@@ -1187,7 +1259,7 @@ export function MaintenancePage() {
                         value={odometer}
                         onChange={(e) => setOdometer(e.target.value)}
                         placeholder="Contoh: 54200"
-                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white min-h-[40px]"
+                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white min-h-[44px]"
                       />
                     </div>
 
@@ -1202,21 +1274,21 @@ export function MaintenancePage() {
                         value={nextServiceOdometer}
                         onChange={(e) => setNextServiceOdometer(e.target.value)}
                         placeholder="Contoh: 64200"
-                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white min-h-[40px]"
+                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white min-h-[44px]"
                       />
                       {odometer !== '' && Number(odometer) >= 0 && (
-                        <div className="flex items-center gap-2 mt-1">
+                        <div className="flex items-center gap-3 mt-1">
                           <button
                             type="button"
                             onClick={() => setNextServiceOdometer(String(Number(odometer) + 5000))}
-                            className="text-[11px] text-emerald-700 hover:underline font-medium"
+                            className="text-xs text-emerald-700 hover:underline font-medium py-1"
                           >
                             +5,000 km
                           </button>
                           <button
                             type="button"
                             onClick={() => setNextServiceOdometer(String(Number(odometer) + 10000))}
-                            className="text-[11px] text-emerald-700 hover:underline font-medium"
+                            className="text-xs text-emerald-700 hover:underline font-medium py-1"
                           >
                             +10,000 km
                           </button>
@@ -1233,26 +1305,26 @@ export function MaintenancePage() {
                           type="date"
                           value={nextServiceDate}
                           onChange={(e) => setNextServiceDate(e.target.value)}
-                          className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white min-h-[40px]"
+                          className="w-full sm:w-auto px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white min-h-[44px]"
                         />
                         <button
                           type="button"
                           onClick={() => setNextServiceDate(addMonthsISO(maintenanceDate, 3))}
-                          className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                          className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 min-h-[44px]"
                         >
                           +3 Bulan
                         </button>
                         <button
                           type="button"
                           onClick={() => setNextServiceDate(addMonthsISO(maintenanceDate, 6))}
-                          className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                          className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 min-h-[44px]"
                         >
                           +6 Bulan
                         </button>
                         <button
                           type="button"
                           onClick={() => setNextServiceDate(addMonthsISO(maintenanceDate, 12))}
-                          className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                          className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 min-h-[44px]"
                         >
                           +12 Bulan
                         </button>
@@ -1260,7 +1332,7 @@ export function MaintenancePage() {
                           <button
                             type="button"
                             onClick={() => setNextServiceDate('')}
-                            className="text-[11px] text-red-600 hover:underline"
+                            className="px-3 py-2 text-xs font-medium text-red-600 hover:underline min-h-[44px]"
                           >
                             Kosongkan
                           </button>
@@ -1289,7 +1361,7 @@ export function MaintenancePage() {
                     Muat Naik Resit / Bil Servis (Gambar atau PDF, maks 5MB)
                   </label>
                   <div className="border border-dashed border-slate-300 rounded-lg p-3.5 bg-slate-50/60 space-y-2">
-                    <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer min-h-[40px]">
+                    <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer min-h-[44px]">
                       <Upload className="w-4 h-4 text-slate-500" />
                       <span>{receiptFile ? 'Tukar Fail Resit' : 'Pilih Fail Resit'}</span>
                       <input

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Bar,
@@ -13,15 +13,22 @@ import {
   Activity,
   ChevronLeft,
   ChevronRight,
+  Download,
   Edit3,
   Flame,
   Plus,
   Search,
+  Upload,
   X,
 } from 'lucide-react';
 import { SortableTh, toggleSort, type SortState } from '../components/SortableTh';
 import { useAuth } from '../contexts/AuthContext';
 import { subscribeAssets } from '../services/assetService';
+import {
+  exportUsageLogsWorkbook,
+  formatImportSummaryMessage,
+  importUsageLogsFromFile,
+} from '../services/excelDataService';
 import {
   calculateDaysBetween,
   createUsageLog,
@@ -78,9 +85,11 @@ export function UsagePage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<UsageLog | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [importingExcel, setImportingExcel] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [formError, setFormError] = useState('');
   const [feedback, setFeedback] = useState<{
-    type: 'success' | 'error';
+    type: 'success' | 'error' | 'warning';
     message: string;
   } | null>(null);
 
@@ -445,6 +454,42 @@ export function UsagePage() {
     }
   };
 
+  const handleExportUsage = () => {
+    if (!family) return;
+    const hasCustomFilter = Boolean(
+      activeTab !== 'SEMUA' || searchTerm.trim() || assetFilter !== 'SEMUA' || startDate || endDate
+    );
+    const listToExport = hasCustomFilter ? filteredLogs : logs;
+    exportUsageLogsWorkbook(listToExport, assets, family.name);
+    setFeedback({
+      type: 'success',
+      message: `${listToExport.length} rekod penggunaan telah dimuat turun dalam fail Excel (.xlsx).`,
+    });
+  };
+
+  const handleImportUsageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !family || !profile) return;
+
+    setImportingExcel(true);
+    setFeedback(null);
+    try {
+      const summary = await importUsageLogsFromFile(file, family, profile, logs, assets);
+      setFeedback({
+        type: summary.skipped > 0 ? 'warning' : 'success',
+        message: formatImportSummaryMessage('Rekod Penggunaan', summary),
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Gagal memuat naik fail Excel penggunaan.',
+      });
+    } finally {
+      setImportingExcel(false);
+    }
+  };
+
   if (!family || !profile) return null;
 
   const startIndex = filteredLogs.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
@@ -463,6 +508,32 @@ export function UsagePage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportUsage}
+            disabled={loading}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+          >
+            <Download className="w-4 h-4 text-emerald-700" />
+            <span>Muat Turun</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            onChange={handleImportUsageFile}
+            className="hidden"
+            aria-label="Muat naik fail Excel penggunaan"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={importingExcel}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+          >
+            <Upload className={`w-4 h-4 text-indigo-700 ${importingExcel ? 'animate-pulse' : ''}`} />
+            <span>{importingExcel ? 'Memuat naik...' : 'Muat Naik'}</span>
+          </button>
           <button
             type="button"
             disabled={linkableAssets.length === 0}
@@ -492,7 +563,9 @@ export function UsagePage() {
           className={`p-3.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-3 ${
             feedback.type === 'success'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-red-50 border-red-200 text-red-700'
+              : feedback.type === 'warning'
+                ? 'bg-amber-50 border-amber-200 text-amber-800'
+                : 'bg-red-50 border-red-200 text-red-700'
           }`}
         >
           <span>{feedback.message}</span>

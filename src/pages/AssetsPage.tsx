@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Archive,
@@ -6,17 +6,24 @@ import {
   ArrowUpDown,
   ChevronLeft,
   ChevronRight,
+  Download,
   Edit3,
   Eye,
   Package,
   Plus,
   Search,
+  Upload,
   X,
 } from 'lucide-react';
 import { AssetFormModal } from '../components/AssetFormModal';
 import { SortableTh, toggleSort, type SortState } from '../components/SortableTh';
 import { useAuth } from '../contexts/AuthContext';
 import { archiveOrRestoreAsset, subscribeAssets } from '../services/assetService';
+import {
+  exportAssetsWorkbook,
+  formatImportSummaryMessage,
+  importAssetsFromFile,
+} from '../services/excelDataService';
 import { subscribeCategories } from '../services/firestoreService';
 import type { Asset, AssetStatus, Category } from '../types';
 import { formatDateMY, formatRM, toISODate } from '../utils/formatters';
@@ -74,6 +81,8 @@ export function AssetsPage() {
   const [editingAsset, setEditingAsset] = useState<Asset | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<Asset | null>(null);
   const [processingArchive, setProcessingArchive] = useState(false);
+  const [importingExcel, setImportingExcel] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'warning'; message: string } | null>(null);
 
   const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'FAMILY_ADMIN';
@@ -245,6 +254,42 @@ export function AssetsPage() {
     }
   };
 
+  const handleExportAssets = () => {
+    if (!family) return;
+    const hasCustomFilter = Boolean(
+      searchTerm.trim() || categoryFilter !== 'SEMUA' || statusFilter !== 'SEMUA_AKTIF'
+    );
+    const listToExport = hasCustomFilter ? filteredAssets : assets;
+    exportAssetsWorkbook(listToExport, categories, family.name);
+    setFeedback({
+      type: 'success',
+      message: `${listToExport.length} rekod aset telah dimuat turun dalam fail Excel (.xlsx).`,
+    });
+  };
+
+  const handleImportAssetsFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !family || !profile) return;
+
+    setImportingExcel(true);
+    setFeedback(null);
+    try {
+      const summaryRes = await importAssetsFromFile(file, family, profile, assets, categories);
+      setFeedback({
+        type: summaryRes.skipped > 0 ? 'warning' : 'success',
+        message: formatImportSummaryMessage('Aset', summaryRes),
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Gagal memuat naik fail Excel aset.',
+      });
+    } finally {
+      setImportingExcel(false);
+    }
+  };
+
   if (!family || !profile) return null;
 
   return (
@@ -257,17 +302,45 @@ export function AssetsPage() {
             Daftar, pantau, cari dan susun keseluruhan aset keluarga beserta rekod waranti dan foto.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setEditingAsset(null);
-            setModalOpen(true);
-          }}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap min-h-[44px] self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Daftar Aset Baharu</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={handleExportAssets}
+            disabled={loading}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+          >
+            <Download className="w-4 h-4 text-emerald-700" />
+            <span>Muat Turun</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            onChange={handleImportAssetsFile}
+            className="hidden"
+            aria-label="Muat naik fail Excel aset"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={importingExcel}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold whitespace-nowrap min-h-[44px]"
+          >
+            <Upload className={`w-4 h-4 text-indigo-700 ${importingExcel ? 'animate-pulse' : ''}`} />
+            <span>{importingExcel ? 'Memuat naik...' : 'Muat Naik'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingAsset(null);
+              setModalOpen(true);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap min-h-[44px]"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Daftar Aset Baharu</span>
+          </button>
+        </div>
       </div>
 
       {feedback && (

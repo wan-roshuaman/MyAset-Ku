@@ -82,7 +82,7 @@ export function Layout() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row overflow-x-hidden">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-[#0F172A] text-slate-200 border-r border-slate-800 z-30 no-print">
         <div className="px-6 py-5 border-b border-slate-800/80">
@@ -150,9 +150,9 @@ export function Layout() {
       </aside>
 
       {/* Main Column */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen">
+      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen min-w-0">
         {/* Top Header */}
-        <header className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 lg:px-8 h-14 lg:h-16 flex items-center justify-between gap-4 no-print">
+        <header className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 lg:px-8 min-h-[3.5rem] py-2 lg:h-16 lg:py-0 flex items-center justify-between gap-3 no-print">
           <div className="flex flex-col min-w-0">
             <div className="flex items-center gap-2 min-w-0">
               <span className="font-display text-xs lg:text-sm font-semibold text-slate-500 whitespace-nowrap">
@@ -201,7 +201,7 @@ export function Layout() {
         </header>
 
         {/* Viewport Content */}
-        <main className="flex-1 px-4 py-5 lg:px-8 lg:py-7 pb-24 lg:pb-10 max-w-7xl w-full mx-auto">
+        <main className="flex-1 min-w-0 px-4 py-5 lg:px-8 lg:py-7 pb-24 lg:pb-10 max-w-7xl w-full mx-auto">
           <Outlet />
         </main>
       </div>
