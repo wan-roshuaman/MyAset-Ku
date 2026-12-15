@@ -8,6 +8,12 @@ export type ReminderPriority = 'RENDAH' | 'SEDERHANA' | 'TINGGI';
 export type ReminderStatus = 'BELUM_SELESAI' | 'SELESAI' | 'DITUNDA';
 export type DashboardDateRangePreset = 'HARI_INI' | 'BULAN_INI' | 'TAHUN_INI' | 'TERSUI';
 
+export interface FamilyMemberSummary {
+  userId: string;
+  displayName: string;
+  status: RecordStatus;
+}
+
 export interface Family {
   id: string;
   name: string;
@@ -16,6 +22,7 @@ export interface Family {
   ownerUid: string;
   memberUids: string[];
   memberUserIds?: string[];
+  memberDirectory?: FamilyMemberSummary[];
   currency: 'MYR';
   status: RecordStatus;
   createdAt?: Timestamp;
@@ -211,6 +218,77 @@ export interface AuditLog {
   targetCollection?: string;
   targetId?: string;
   details?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+  createdBy: string;
+}
+
+export type PaymentStatus = 'Belum Bayar' | 'Sudah Bayar' | 'Lewat Bayar' | 'Separa Bayar';
+
+export type PaymentMethodBill =
+  | 'FPX'
+  | 'DuitNow'
+  | 'Kad Debit'
+  | 'Kad Kredit'
+  | 'Tunai'
+  | 'Pindahan Bank'
+  | 'Lain-lain';
+
+export type RecurrenceFrequency =
+  | 'Mingguan'
+  | 'Bulanan'
+  | 'Setiap 3 Bulan'
+  | 'Setiap 6 Bulan'
+  | 'Tahunan'
+  | 'Tersuai';
+
+export interface PaymentCategory {
+  id: string;
+  familyId: string;
+  memberUids: string[];
+  code: string;
+  name: string;
+  subcategories: string[];
+  isActive: boolean;
+  isSystemDefault?: boolean;
+  sortOrder: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+  createdBy: string;
+}
+
+export interface PaymentRecord {
+  id: string;
+  familyId: string;
+  memberUids: string[];
+  paymentId: string;
+  assetId?: string;
+  paymentName: string;
+  category: string;
+  subcategory: string;
+  provider: string;
+  accountNumber?: string;
+  billingMonth: string; // YYYY-MM
+  amount: number;
+  paidAmount?: number;
+  billDate?: string;
+  dueDate: string;
+  paymentDate?: string;
+  status: PaymentStatus;
+  paymentMethod: PaymentMethodBill;
+  paidByUserId?: string;
+  receiptUrl?: string;
+  receiptStoragePath?: string;
+  receiptFileName?: string;
+  receiptContentType?: string;
+  notes?: string;
+  isRecurring: boolean;
+  recurrenceFrequency?: RecurrenceFrequency;
+  customIntervalDays?: number;
+  recurrenceParentId?: string;
+  isDeleted: boolean;
+  deletedAt?: Timestamp;
+  deletedBy?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
   createdBy: string;

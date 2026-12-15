@@ -6,6 +6,7 @@ import {
   ArchiveRestore,
   ArrowLeft,
   Calendar,
+  CreditCard,
   Edit3,
   MapPin,
   Package,
@@ -28,12 +29,13 @@ import type {
   Asset,
   Category,
   MaintenanceRecord,
+  PaymentRecord,
   Purchase,
   UsageLog,
 } from '../types';
 import { formatDateMY, formatRM, formatTimestampMY, toISODate } from '../utils/formatters';
 
-type HistoryTab = 'SEMUA' | 'PEMBELIAN' | 'PENYELENGGARAAN' | 'PENGGUNAAN';
+type HistoryTab = 'SEMUA' | 'PEMBELIAN' | 'PENYELENGGARAAN' | 'PEMBAYARAN' | 'PENGGUNAAN';
 
 export function AssetDetailPage() {
   const { assetId } = useParams<{ assetId: string }>();
@@ -43,6 +45,7 @@ export function AssetDetailPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [maintenance, setMaintenance] = useState<MaintenanceRecord[]>([]);
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [usageLogs, setUsageLogs] = useState<UsageLog[]>([]);
   const [attachments, setAttachments] = useState<AttachmentRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -67,6 +70,7 @@ export function AssetDetailPage() {
       onMaintenance: setMaintenance,
       onUsageLogs: setUsageLogs,
       onAttachments: setAttachments,
+      onPayments: setPayments,
     });
 
     return () => {
@@ -79,11 +83,13 @@ export function AssetDetailPage() {
   const timelineItems = useMemo(() => {
     const items: Array<{
       id: string;
-      type: 'PEMBELIAN' | 'PENYELENGGARAAN' | 'PENGGUNAAN';
+      type: 'PEMBELIAN' | 'PENYELENGGARAAN' | 'PEMBAYARAN' | 'PENGGUNAAN';
       date: string;
       title: string;
       subtitle: string;
       amount?: number;
+      statusBadge?: string;
+      statusBadgeCls?: string;
     }> = [];
 
     purchases.forEach((p) => {
@@ -108,6 +114,34 @@ export function AssetDetailPage() {
       });
     });
 
+    payments.forEach((pay) => {
+      const badgeCls =
+        pay.status === 'Sudah Bayar'
+          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+          : pay.status === 'Lewat Bayar'
+            ? 'bg-red-50 text-red-700 border-red-200'
+            : pay.status === 'Separa Bayar'
+              ? 'bg-amber-50 text-amber-700 border-amber-200'
+              : 'bg-slate-100 text-slate-700 border-slate-200';
+      const displayAmount =
+        pay.status === 'Sudah Bayar'
+          ? (pay.paidAmount ?? pay.amount)
+          : pay.status === 'Separa Bayar' && pay.paidAmount !== undefined
+            ? pay.paidAmount
+            : pay.amount;
+
+      items.push({
+        id: `pay-${pay.id}`,
+        type: 'PEMBAYARAN',
+        date: pay.paymentDate || pay.dueDate || pay.billDate || '',
+        title: `Bil / Ansuran: ${pay.paymentName}`,
+        subtitle: `${pay.paymentId} · ${pay.category} (${pay.subcategory})${pay.provider ? ` · ${pay.provider}` : ''}${pay.billingMonth ? ` · Bil ${pay.billingMonth}` : ''}${pay.status === 'Separa Bayar' ? ` · Daripada ${formatRM(pay.amount)}` : ''}`,
+        amount: displayAmount,
+        statusBadge: pay.status,
+        statusBadgeCls: badgeCls,
+      });
+    });
+
     usageLogs.forEach((u) => {
       items.push({
         id: `u-${u.id}`,
@@ -122,7 +156,7 @@ export function AssetDetailPage() {
     return items
       .filter((item) => activeTab === 'SEMUA' || item.type === activeTab)
       .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  }, [purchases, maintenance, usageLogs, activeTab]);
+  }, [purchases, maintenance, payments, usageLogs, activeTab]);
 
   if (!family || !profile) return null;
 
@@ -405,7 +439,7 @@ export function AssetDetailPage() {
               Sejarah Lengkap Aset
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Rekod kronologi pembelian, servis penyelenggaraan dan penggunaan berkait aset ini.
+              Rekod kronologi pembelian, servis penyelenggaraan, pembayaran bil/ansuran dan penggunaan berkait aset ini.
             </p>
           </div>
 
@@ -415,6 +449,7 @@ export function AssetDetailPage() {
                 { id: 'SEMUA', label: 'Semua' },
                 { id: 'PEMBELIAN', label: `Pembelian (${purchases.length})` },
                 { id: 'PENYELENGGARAAN', label: `Servis (${maintenance.length})` },
+                { id: 'PEMBAYARAN', label: `Bil & Ansuran (${payments.length})` },
                 { id: 'PENGGUNAAN', label: `Penggunaan (${usageLogs.length})` },
               ] as const
             ).map((tab) => (
@@ -438,7 +473,7 @@ export function AssetDetailPage() {
           <div className="py-10 text-center">
             <p className="text-sm font-semibold text-slate-700">Tiada Sejarah Transaksi</p>
             <p className="text-xs text-slate-500 mt-1">
-              Rekod pembelian, servis dan penggunaan yang dipautkan kepada aset ini akan dipaparkan di sini secara kronologi.
+              Rekod pembelian, servis, pembayaran bil/ansuran dan penggunaan yang dipautkan kepada aset ini akan dipaparkan di sini secara kronologi.
             </p>
           </div>
         ) : (
@@ -451,12 +486,25 @@ export function AssetDetailPage() {
                       <ShoppingBag className="w-4 h-4" />
                     ) : item.type === 'PENYELENGGARAAN' ? (
                       <Wrench className="w-4 h-4" />
+                    ) : item.type === 'PEMBAYARAN' ? (
+                      <CreditCard className="w-4 h-4" />
                     ) : (
                       <Activity className="w-4 h-4" />
                     )}
                   </div>
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold text-slate-900">{item.title}</div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-slate-900">{item.title}</span>
+                      {item.statusBadge && (
+                        <span
+                          className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${
+                            item.statusBadgeCls || 'bg-slate-100 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          {item.statusBadge}
+                        </span>
+                      )}
+                    </div>
                     <div className="text-xs text-slate-500 mt-0.5">{item.subtitle}</div>
                   </div>
                 </div>

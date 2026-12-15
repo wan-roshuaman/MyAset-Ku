@@ -193,13 +193,16 @@ export async function createPurchase(
     }
   }
 
+  const rawQty = Number(input.quantity);
+  const safeQty = Number.isFinite(rawQty) && rawQty > 0 ? Math.round(rawQty * 100) / 100 : 1;
+
   const payload: Record<string, unknown> = {
     familyId: family.id,
     memberUids: family.memberUids,
     purchaseCode,
     itemName: input.itemName.trim().slice(0, 120),
     purchaseDate: input.purchaseDate,
-    quantity: Math.max(1, Number(input.quantity) || 1),
+    quantity: safeQty,
     unitPrice: Math.max(0, Number(input.unitPrice) || 0),
     totalPrice: Math.max(0, Number(input.totalPrice) || 0),
     createdAt: serverTimestamp(),
@@ -280,10 +283,14 @@ export async function updatePurchase(
     }
   }
 
+  const rawEditQty = Number(input.quantity);
+  const safeEditQty =
+    Number.isFinite(rawEditQty) && rawEditQty > 0 ? Math.round(rawEditQty * 100) / 100 : 1;
+
   const updates: Record<string, unknown> = {
     itemName: input.itemName.trim().slice(0, 120),
     purchaseDate: input.purchaseDate,
-    quantity: Math.max(1, Number(input.quantity) || 1),
+    quantity: safeEditQty,
     unitPrice: Math.max(0, Number(input.unitPrice) || 0),
     totalPrice: Math.max(0, Number(input.totalPrice) || 0),
     assetId: optStr(input.assetId, 128) ?? deleteField(),

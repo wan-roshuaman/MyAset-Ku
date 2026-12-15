@@ -1,7 +1,7 @@
 # Spesifikasi Keselamatan Firestore (MyAset-Ku)
 
 ## 1. Invarian Data
-1. **Pengasingan Keluarga Ketat**: Tiada rekod dalam `families`, `categories`, `assets`, `purchases`, `maintenance`, `usageLogs`, `reminders`, `attachments`, `auditLogs`, atau `systemSettings` boleh dibaca atau ditulis oleh pengguna yang bukan ahli aktif keluarga (`familyId`) tersebut.
+1. **Pengasingan Keluarga Ketat**: Tiada rekod dalam `families`, `categories`, `assets`, `purchases`, `maintenance`, `usageLogs`, `reminders`, `attachments`, `auditLogs`, `systemSettings`, `paymentCategories`, atau `paymentRecords` boleh dibaca atau ditulis oleh pengguna yang bukan ahli aktif keluarga (`familyId`) tersebut.
 2. **Integriti Peranan (Anti-Eskalasi)**: Pengguna tidak boleh menaik taraf peranan (`role`) mereka sendiri atau mencipta profil `SUPER_ADMIN` / `FAMILY_ADMIN` untuk keluarga milik orang lain.
 3. **Pengasingan Rahsia & PII**: Koleksi `userCredentials` dan `loginAttempts` dikunci sepenuhnya daripada capaian klien (`allow read, write: if false`) dan hanya boleh diakses melalui Cloud Functions (Admin SDK).
 4. **Ketidakbolehubahan Rekod Asal**: Medan `familyId`, `createdAt`, `createdBy`, dan `uid` tidak boleh diubah selepas dicipta.

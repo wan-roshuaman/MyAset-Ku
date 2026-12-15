@@ -3,6 +3,7 @@ import {
   collection,
   deleteField,
   doc,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -19,6 +20,7 @@ import type {
   AssetStatus,
   Family,
   MaintenanceRecord,
+  PaymentRecord,
   Purchase,
   UsageLog,
   UserProfile,
@@ -120,6 +122,7 @@ export function subscribeAssetHistory(
     onMaintenance: (items: MaintenanceRecord[]) => void;
     onUsageLogs: (items: UsageLog[]) => void;
     onAttachments: (items: AttachmentRecord[]) => void;
+    onPayments?: (items: PaymentRecord[]) => void;
   }
 ): () => void {
   const unsubs: Unsubscribe[] = [];
@@ -196,6 +199,28 @@ export function subscribeAssetHistory(
       (err) => handleFirestoreError(err, OperationType.LIST, 'attachments')
     )
   );
+
+  if (handlers.onPayments) {
+    const qPayments = query(
+      collection(db, 'paymentRecords'),
+      where('familyId', '==', familyId),
+      where('memberUids', 'array-contains', uid),
+      where('assetId', '==', assetId),
+      limit(200)
+    );
+    unsubs.push(
+      onSnapshot(
+        qPayments,
+        (snap) => {
+          const items = snap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<PaymentRecord, 'id'>) }))
+            .filter((r) => !r.isDeleted);
+          handlers.onPayments?.(items);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'paymentRecords')
+      )
+    );
+  }
 
   return () => unsubs.forEach((u) => u());
 }

@@ -84,13 +84,14 @@ service cloud.firestore {
     // =========================================================================
     function isValidFamily(data) {
       return data.keys().hasAll(['name', 'code', 'ownerUid', 'memberUids', 'currency', 'status', 'createdAt', 'updatedAt', 'createdBy']) &&
-        data.keys().hasOnly(['name', 'code', 'address', 'ownerUid', 'memberUids', 'memberUserIds', 'currency', 'status', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['name', 'code', 'address', 'ownerUid', 'memberUids', 'memberUserIds', 'memberDirectory', 'currency', 'status', 'createdAt', 'updatedAt', 'createdBy']) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
         data.code is string && data.code.size() >= 3 && data.code.size() <= 32 && data.code.matches('^[A-Z0-9_\\-]+$') &&
         (!('address' in data) || (data.address is string && data.address.size() <= 250)) &&
         isValidId(data.ownerUid) &&
         isValidUidList(data.memberUids, 25) &&
         (!('memberUserIds' in data) || (data.memberUserIds is list && data.memberUserIds.size() <= 25 && (data.memberUserIds.size() == 0 || data.memberUserIds[0] is string))) &&
+        (!('memberDirectory' in data) || (data.memberDirectory is list && data.memberDirectory.size() <= 25 && (data.memberDirectory.size() == 0 || data.memberDirectory[0] is map))) &&
         data.currency == 'MYR' &&
         data.status in ['AKTIF', 'TIDAK_AKTIF'] &&
         data.createdAt is timestamp &&
@@ -256,7 +257,7 @@ service cloud.firestore {
         data.keys().hasOnly(['familyId', 'memberUids', 'entityType', 'entityId', 'fileName', 'storagePath', 'contentType', 'sizeBytes', 'createdAt', 'updatedAt', 'createdBy']) &&
         isValidId(data.familyId) &&
         isValidUidList(data.memberUids, 25) &&
-        data.entityType in ['ASSET', 'PURCHASE', 'MAINTENANCE'] &&
+        data.entityType in ['ASSET', 'PURCHASE', 'MAINTENANCE', 'PAYMENT'] &&
         isValidId(data.entityId) &&
         data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160 &&
         data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 300 &&
@@ -293,6 +294,61 @@ service cloud.firestore {
         data.serviceAlertDays is number && data.serviceAlertDays >= 1 && data.serviceAlertDays <= 365 &&
         data.enableAuditTrail is bool &&
         data.defaultDateFormat == 'DD/MM/YYYY' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidId(data.createdBy);
+    }
+
+    function isValidPaymentCategory(data) {
+      return data.keys().hasAll(['familyId', 'memberUids', 'code', 'name', 'subcategories', 'isActive', 'sortOrder', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['familyId', 'memberUids', 'code', 'name', 'subcategories', 'isActive', 'isSystemDefault', 'sortOrder', 'createdAt', 'updatedAt', 'createdBy']) &&
+        isValidId(data.familyId) &&
+        isValidUidList(data.memberUids, 25) &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 32 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.subcategories is list && data.subcategories.size() <= 60 &&
+        (data.subcategories.size() == 0 || data.subcategories[0] is string) &&
+        data.isActive is bool &&
+        (!('isSystemDefault' in data) || data.isSystemDefault is bool) &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 9999 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidId(data.createdBy);
+    }
+
+    function isValidPaymentRecord(data) {
+      return data.keys().hasAll(['familyId', 'memberUids', 'paymentId', 'paymentName', 'category', 'subcategory', 'provider', 'billingMonth', 'amount', 'dueDate', 'status', 'paymentMethod', 'isRecurring', 'isDeleted', 'createdAt', 'updatedAt', 'createdBy']) &&
+        data.keys().hasOnly(['familyId', 'memberUids', 'paymentId', 'assetId', 'paymentName', 'category', 'subcategory', 'provider', 'accountNumber', 'billingMonth', 'amount', 'paidAmount', 'billDate', 'dueDate', 'paymentDate', 'status', 'paymentMethod', 'paidByUserId', 'receiptUrl', 'receiptStoragePath', 'receiptFileName', 'receiptContentType', 'notes', 'isRecurring', 'recurrenceFrequency', 'customIntervalDays', 'recurrenceParentId', 'isDeleted', 'deletedAt', 'deletedBy', 'createdAt', 'updatedAt', 'createdBy']) &&
+        isValidId(data.familyId) &&
+        isValidUidList(data.memberUids, 25) &&
+        data.paymentId is string && data.paymentId.size() >= 3 && data.paymentId.size() <= 40 &&
+        (!('assetId' in data) || (data.assetId is string && data.assetId.size() <= 128)) &&
+        data.paymentName is string && data.paymentName.size() >= 2 && data.paymentName.size() <= 150 &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 80 &&
+        data.subcategory is string && data.subcategory.size() >= 1 && data.subcategory.size() <= 80 &&
+        data.provider is string && data.provider.size() >= 1 && data.provider.size() <= 120 &&
+        (!('accountNumber' in data) || (data.accountNumber is string && data.accountNumber.size() <= 80)) &&
+        data.billingMonth is string && data.billingMonth.size() == 7 && data.billingMonth.matches('^[0-9]{4}-[0-9]{2}$') &&
+        data.amount is number && data.amount >= 0 &&
+        (!('paidAmount' in data) || (data.paidAmount is number && data.paidAmount >= 0)) &&
+        (!('billDate' in data) || data.billDate == '' || isValidDateStr(data.billDate)) &&
+        isValidDateStr(data.dueDate) &&
+        (!('paymentDate' in data) || data.paymentDate == '' || isValidDateStr(data.paymentDate)) &&
+        data.status in ['Belum Bayar', 'Sudah Bayar', 'Lewat Bayar', 'Separa Bayar'] &&
+        data.paymentMethod in ['FPX', 'DuitNow', 'Kad Debit', 'Kad Kredit', 'Tunai', 'Pindahan Bank', 'Lain-lain'] &&
+        (!('paidByUserId' in data) || (data.paidByUserId is string && data.paidByUserId.size() <= 40)) &&
+        (!('receiptUrl' in data) || (data.receiptUrl is string && data.receiptUrl.size() <= 1200)) &&
+        (!('receiptStoragePath' in data) || (data.receiptStoragePath is string && data.receiptStoragePath.size() <= 300)) &&
+        (!('receiptFileName' in data) || (data.receiptFileName is string && data.receiptFileName.size() <= 160)) &&
+        (!('receiptContentType' in data) || (data.receiptContentType is string && data.receiptContentType.size() <= 80)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 600)) &&
+        data.isRecurring is bool &&
+        (!('recurrenceFrequency' in data) || data.recurrenceFrequency in ['Mingguan', 'Bulanan', 'Setiap 3 Bulan', 'Setiap 6 Bulan', 'Tahunan', 'Tersuai']) &&
+        (!('customIntervalDays' in data) || (data.customIntervalDays is number && data.customIntervalDays >= 1 && data.customIntervalDays <= 3650)) &&
+        (!('recurrenceParentId' in data) || (data.recurrenceParentId is string && data.recurrenceParentId.size() <= 128)) &&
+        data.isDeleted is bool &&
+        (!('deletedAt' in data) || data.deletedAt is timestamp) &&
+        (!('deletedBy' in data) || (data.deletedBy is string && data.deletedBy.size() <= 128)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp &&
         isValidId(data.createdBy);
@@ -343,8 +399,8 @@ service cloud.firestore {
         incoming().createdBy == existing().createdBy &&
         incoming().updatedAt == request.time &&
         (
-          (isFamilyAdmin(familyId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'status', 'memberUids', 'memberUserIds', 'updatedAt'])) ||
-          (isBootstrappedAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'status', 'memberUids', 'memberUserIds', 'updatedAt']))
+          (isFamilyAdmin(familyId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'status', 'memberUids', 'memberUserIds', 'memberDirectory', 'updatedAt'])) ||
+          (isBootstrappedAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'status', 'memberUids', 'memberUserIds', 'memberDirectory', 'updatedAt']))
         );
 
       allow delete: if false;
@@ -714,6 +770,80 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['warrantyAlertDays', 'serviceAlertDays', 'enableAuditTrail', 'defaultDateFormat', 'memberUids', 'updatedAt']);
 
       allow delete: if false;
+    }
+
+    // =========================================================================
+    // Payment Categories Collection (Bil & Ansuran)
+    // =========================================================================
+    match /paymentCategories/{categoryId} {
+      allow get: if isValidId(categoryId) && isActiveFamilyMember(existing().familyId);
+
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isValidId(categoryId) && isVerifiedUser() &&
+        isValidPaymentCategory(incoming()) &&
+        isFamilyAdmin(incoming().familyId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(categoryId) && isVerifiedUser() &&
+        isValidPaymentCategory(incoming()) &&
+        isFamilyAdmin(existing().familyId) &&
+        incoming().familyId == existing().familyId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'subcategories', 'isActive', 'sortOrder', 'memberUids', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Payment Records Collection (Pembayaran Bil & Ansuran)
+    // =========================================================================
+    match /paymentRecords/{recordId} {
+      allow get: if isValidId(recordId) && isActiveFamilyMember(existing().familyId);
+
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isValidId(recordId) && isVerifiedUser() &&
+        isValidPaymentRecord(incoming()) &&
+        isActiveFamilyMember(incoming().familyId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().isDeleted == false &&
+        (!('assetId' in incoming()) || incoming().assetId == '' || (
+          exists(/databases/$(database)/documents/assets/$(incoming().assetId)) &&
+          get(/databases/$(database)/documents/assets/$(incoming().assetId)).data.familyId == incoming().familyId
+        ));
+
+      allow update: if isValidId(recordId) && isVerifiedUser() &&
+        isValidPaymentRecord(incoming()) &&
+        isActiveFamilyMember(existing().familyId) &&
+        incoming().familyId == existing().familyId &&
+        incoming().paymentId == existing().paymentId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().updatedAt == request.time &&
+        (!('assetId' in incoming()) || incoming().assetId == '' || (
+          exists(/databases/$(database)/documents/assets/$(incoming().assetId)) &&
+          get(/databases/$(database)/documents/assets/$(incoming().assetId)).data.familyId == existing().familyId
+        )) &&
+        (
+          (
+            isFamilyAdmin(existing().familyId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['assetId', 'paymentName', 'category', 'subcategory', 'provider', 'accountNumber', 'billingMonth', 'amount', 'paidAmount', 'billDate', 'dueDate', 'paymentDate', 'status', 'paymentMethod', 'paidByUserId', 'receiptUrl', 'receiptStoragePath', 'receiptFileName', 'receiptContentType', 'notes', 'isRecurring', 'recurrenceFrequency', 'customIntervalDays', 'recurrenceParentId', 'isDeleted', 'deletedAt', 'deletedBy', 'memberUids', 'updatedAt'])
+          ) ||
+          (
+            existing().isDeleted == false &&
+            incoming().isDeleted == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['assetId', 'paymentName', 'category', 'subcategory', 'provider', 'accountNumber', 'billingMonth', 'amount', 'paidAmount', 'billDate', 'dueDate', 'paymentDate', 'status', 'paymentMethod', 'paidByUserId', 'receiptUrl', 'receiptStoragePath', 'receiptFileName', 'receiptContentType', 'notes', 'isRecurring', 'recurrenceFrequency', 'customIntervalDays', 'recurrenceParentId', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(recordId) && isVerifiedUser() && isFamilyAdmin(existing().familyId);
     }
   }
 }

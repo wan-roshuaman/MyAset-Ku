@@ -5,7 +5,12 @@ service firebase.storage {
       return request.auth != null &&
         (
           request.auth.token.firebase.sign_in_provider == 'custom' ||
-          request.auth.token.email_verified == true
+          request.auth.token.email_verified == true ||
+          (
+            request.auth.token.firebase.sign_in_provider == 'password' &&
+            request.auth.token.email is string &&
+            request.auth.token.email.matches('^[a-zA-Z0-9_.-]+@myasetku\\.local$')
+          )
         );
     }
 
@@ -33,7 +38,7 @@ service firebase.storage {
       allow read: if isVerifiedRequester() && isActiveFamilyUser(familyId);
 
       allow write: if isVerifiedRequester() &&
-        entityType in ['assets', 'purchases', 'maintenance'] &&
+        entityType in ['assets', 'purchases', 'maintenance', 'payments'] &&
         request.resource != null &&
         request.resource.size <= 5 * 1024 * 1024 &&
         request.resource.contentType.matches('image/.*|application/pdf') &&

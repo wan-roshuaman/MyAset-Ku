@@ -455,6 +455,115 @@ export async function runFirestoreSecuritySuite() {
       )
     );
 
+    // Positive & Negative checks for paymentCategories and paymentRecords
+    await assertFails(
+      setDoc(doc(memberADb, 'paymentCategories', 'pcat_famA_member'), {
+        familyId: 'famA',
+        memberUids: ['adminA', 'memberA'],
+        code: 'CAT_TEST',
+        name: 'Kategori Member',
+        subcategories: ['Sub 1'],
+        isActive: true,
+        sortOrder: 10,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        createdBy: 'memberA',
+      })
+    );
+
+    await assertSucceeds(
+      setDoc(doc(adminADb, 'paymentCategories', 'pcat_famA_A'), {
+        familyId: 'famA',
+        memberUids: ['adminA', 'memberA'],
+        code: 'A',
+        name: 'Bil Utiliti dan Perkhidmatan',
+        subcategories: ['Bil Elektrik', 'Bil Air'],
+        isActive: true,
+        isSystemDefault: true,
+        sortOrder: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        createdBy: 'adminA',
+      })
+    );
+
+    await assertFails(
+      setDoc(doc(memberADb, 'paymentRecords', 'pay_cross_asset'), {
+        familyId: 'famA',
+        memberUids: ['adminA', 'memberA'],
+        paymentId: 'BIL-202612-CROSS',
+        assetId: 'astB',
+        paymentName: 'Ansuran Aset Keluarga Lain',
+        category: 'Ansuran dan Pembiayaan',
+        subcategory: 'Ansuran Kereta',
+        provider: 'Bank',
+        billingMonth: '2026-12',
+        amount: 500,
+        dueDate: '2026-12-20',
+        status: 'Belum Bayar',
+        paymentMethod: 'FPX',
+        isRecurring: false,
+        isDeleted: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        createdBy: 'memberA',
+      })
+    );
+
+    await assertSucceeds(
+      setDoc(doc(memberADb, 'paymentRecords', 'pay_001'), {
+        familyId: 'famA',
+        memberUids: ['adminA', 'memberA'],
+        paymentId: 'BIL-202612-0001',
+        assetId: 'astA',
+        paymentName: 'Bil Elektrik TNB Disember',
+        category: 'Bil Utiliti dan Perkhidmatan',
+        subcategory: 'Bil Elektrik',
+        provider: 'Tenaga Nasional Berhad',
+        accountNumber: '220012345678',
+        billingMonth: '2026-12',
+        amount: 185.5,
+        billDate: '2026-12-01',
+        dueDate: '2026-12-20',
+        status: 'Belum Bayar',
+        paymentMethod: 'FPX',
+        paidByUserId: 'ahli_a',
+        isRecurring: true,
+        recurrenceFrequency: 'Bulanan',
+        isDeleted: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        createdBy: 'memberA',
+      })
+    );
+
+    // Member cannot soft-delete paymentRecord
+    await assertFails(
+      updateDoc(doc(memberADb, 'paymentRecords', 'pay_001'), {
+        isDeleted: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Member can mark paymentRecord as Sudah Bayar
+    await assertSucceeds(
+      updateDoc(doc(memberADb, 'paymentRecords', 'pay_001'), {
+        status: 'Sudah Bayar',
+        paymentDate: '2026-12-15',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Admin can soft-delete paymentRecord
+    await assertSucceeds(
+      updateDoc(doc(adminADb, 'paymentRecords', 'pay_001'), {
+        isDeleted: true,
+        deletedAt: serverTimestamp(),
+        deletedBy: 'adminA',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
     assert.equal(DIRTY_DOZEN_TESTS.length, 12);
     console.log('Semua 12 ujian keselamatan Dirty Dozen dan ujian positif LULUS.');
   } finally {

@@ -39,12 +39,18 @@ import {
   syncFamilyMemberUserIds,
 } from '../services/firestoreService';
 import { subscribeReceipts } from '../services/transactionService';
+import {
+  isRecordDueSoon,
+  isRecordOverdue,
+  subscribePaymentRecords,
+} from '../services/paymentRecordService';
 import { detectSystemAlerts } from '../services/reminderService';
 import type {
   Asset,
   Category,
   DashboardDateRangePreset,
   MaintenanceRecord,
+  PaymentRecord,
   Purchase,
   ReceiptRecord,
   Reminder,
@@ -66,6 +72,11 @@ const MONTH_NAMES_MY = [
   'Jul', 'Ogo', 'Sep', 'Okt', 'Nov', 'Dis',
 ];
 
+const FULL_MONTH_NAMES_MY = [
+  'Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun',
+  'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember',
+];
+
 function EmptyChartState({ title, description }: { title: string; description: string }) {
   return (
     <div className="h-60 flex flex-col items-center justify-center text-center px-4 border border-dashed border-slate-200 rounded-lg bg-slate-50/50">
@@ -75,7 +86,7 @@ function EmptyChartState({ title, description }: { title: string; description: s
   );
 }
 
-type PayerDetailScope = 'JULAT' | 'TAHUN_SEMASA' | 'SEMUA';
+type PayerDetailScope = 'HARIAN' | 'MINGGUAN' | 'BULANAN' | 'TAHUNAN';
 
 interface PayerCatalogEntry {
   payerId: string;
@@ -91,6 +102,71 @@ interface PayerCatalogEntry {
   categoryBreakdown: Array<{ categoryName: string; count: number; total: number }>;
 }
 
+const STAT_CATALOG_THEMES: Record<
+  PayerDetailScope,
+  {
+    title: string;
+    shortLabel: string;
+    cardBorder: string;
+    headerBg: string;
+    subText: string;
+    rowHover: string;
+    barColor: string;
+    accentText: string;
+    pillActive: string;
+    iconBg: string;
+  }
+> = {
+  HARIAN: {
+    title: 'Statistik Harian',
+    shortLabel: 'Harian',
+    cardBorder: 'border-emerald-200',
+    headerBg: 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white',
+    subText: 'text-emerald-100',
+    rowHover: 'hover:border-emerald-300 hover:bg-emerald-50/60',
+    barColor: 'bg-emerald-600',
+    accentText: 'text-emerald-700',
+    pillActive: 'bg-emerald-600 text-white',
+    iconBg: 'bg-white/20',
+  },
+  MINGGUAN: {
+    title: 'Statistik Mingguan',
+    shortLabel: 'Mingguan',
+    cardBorder: 'border-blue-200',
+    headerBg: 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white',
+    subText: 'text-blue-100',
+    rowHover: 'hover:border-blue-300 hover:bg-blue-50/60',
+    barColor: 'bg-blue-600',
+    accentText: 'text-blue-700',
+    pillActive: 'bg-blue-600 text-white',
+    iconBg: 'bg-white/20',
+  },
+  BULANAN: {
+    title: 'Statistik Bulanan',
+    shortLabel: 'Bulanan',
+    cardBorder: 'border-amber-200',
+    headerBg: 'bg-gradient-to-r from-amber-500 to-orange-600 text-white',
+    subText: 'text-amber-50',
+    rowHover: 'hover:border-amber-300 hover:bg-amber-50/60',
+    barColor: 'bg-amber-500',
+    accentText: 'text-amber-700',
+    pillActive: 'bg-amber-600 text-white',
+    iconBg: 'bg-white/20',
+  },
+  TAHUNAN: {
+    title: 'Statistik Tahunan',
+    shortLabel: 'Tahunan',
+    cardBorder: 'border-violet-200',
+    headerBg: 'bg-gradient-to-r from-violet-600 to-purple-700 text-white',
+    subText: 'text-violet-100',
+    rowHover: 'hover:border-violet-300 hover:bg-violet-50/60',
+    barColor: 'bg-violet-600',
+    accentText: 'text-violet-700',
+    pillActive: 'bg-violet-600 text-white',
+    iconBg: 'bg-white/20',
+  },
+};
+
 export function DashboardPage() {
   const { family, profile } = useAuth();
   const isAdmin = profile?.role === 'SUPER_ADMIN' || profile?.role === 'FAMILY_ADMIN';
@@ -103,6 +179,7 @@ export function DashboardPage() {
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [familyUsers, setFamilyUsers] = useState<UserProfile[]>([]);
+  const [paymentRecords, setPaymentRecords] = useState<PaymentRecord[]>([]);
   const [settings, setSettings] = useState<SystemSetting | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -111,7 +188,7 @@ export function DashboardPage() {
     scope: PayerDetailScope;
   } | null>(null);
 
-  const [preset, setPreset] = useState<DashboardDateRangePreset>('TAHUN_INI');
+  const [preset, setPreset] = useState<DashboardDateRangePreset>('BULAN_INI');
   const [customStart, setCustomStart] = useState(() => {
     const d = new Date();
     d.setDate(1);
@@ -134,6 +211,7 @@ export function DashboardPage() {
       onCategories: setCategories,
     });
     const unsubReceipts = subscribeReceipts(family.id, profile.uid, setReceipts);
+    const unsubPayments = subscribePaymentRecords(family.id, profile.uid, setPaymentRecords);
     const unsubSettings = subscribeSystemSettings(family.id, setSettings);
     let unsubUsers: (() => void) | undefined;
     if (isAdmin) {
@@ -145,6 +223,7 @@ export function DashboardPage() {
     return () => {
       unsubData();
       unsubReceipts();
+      unsubPayments();
       unsubSettings();
       if (unsubUsers) unsubUsers();
     };
@@ -158,7 +237,8 @@ export function DashboardPage() {
     }
     if (preset === 'BULAN_INI') {
       const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-      return { start: toISODate(firstDay), end: todayStr };
+      const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+      return { start: toISODate(firstDay), end: toISODate(lastDay) };
     }
     if (preset === 'TAHUN_INI') {
       const jan1 = new Date(now.getFullYear(), 0, 1);
@@ -177,6 +257,45 @@ export function DashboardPage() {
     [purchases, dateBounds]
   );
 
+  const billPaymentSummary = useMemo(() => {
+    const nowStr = toISODate(new Date());
+    const currentMonthKey = nowStr.slice(0, 7);
+    let monthCommitment = 0;
+    let monthPaid = 0;
+    let totalUnpaidBalance = 0;
+    let overdueCount = 0;
+    let dueSoonCount = 0;
+
+    paymentRecords.forEach((r) => {
+      const paidPortion =
+        r.status === 'Sudah Bayar'
+          ? r.paidAmount ?? r.amount ?? 0
+          : r.status === 'Separa Bayar'
+          ? Math.min(r.amount || 0, r.paidAmount ?? 0)
+          : 0;
+      const unpaidPortion = r.status === 'Sudah Bayar' ? 0 : Math.max(0, (r.amount || 0) - paidPortion);
+
+      if (r.billingMonth === currentMonthKey) {
+        monthCommitment += r.amount || 0;
+        monthPaid += paidPortion;
+      }
+      totalUnpaidBalance += unpaidPortion;
+
+      if (isRecordOverdue(r, nowStr)) overdueCount += 1;
+      else if (isRecordDueSoon(r, 7, nowStr)) dueSoonCount += 1;
+    });
+
+    return {
+      currentMonthKey,
+      monthCommitment,
+      monthPaid,
+      totalUnpaidBalance,
+      overdueCount,
+      dueSoonCount,
+      totalRecords: paymentRecords.length,
+    };
+  }, [paymentRecords]);
+
   const filteredMaintenance = useMemo(
     () => maintenance.filter((m) => inRange(m.maintenanceDate)),
     [maintenance, dateBounds]
@@ -187,12 +306,50 @@ export function DashboardPage() {
     [usageLogs, dateBounds]
   );
 
-  const currentYearStr = String(new Date().getFullYear());
+  const statPeriodBounds = useMemo(() => {
+    const now = new Date();
+    const todayStr = toISODate(now);
 
-  const currentYearPurchases = useMemo(
-    () => purchases.filter((p) => (p.purchaseDate || '').startsWith(currentYearStr)),
-    [purchases, currentYearStr]
-  );
+    const weekOffset = (now.getDay() + 6) % 7;
+    const weekStartDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - weekOffset);
+    const weekEndDate = new Date(
+      weekStartDate.getFullYear(),
+      weekStartDate.getMonth(),
+      weekStartDate.getDate() + 6
+    );
+    const weekStartStr = toISODate(weekStartDate);
+    const weekEndStr = toISODate(weekEndDate);
+
+    const monthStartStr = toISODate(new Date(now.getFullYear(), now.getMonth(), 1));
+    const monthEndStr = toISODate(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+
+    const yearStr = String(now.getFullYear());
+    const yearStartStr = `${yearStr}-01-01`;
+    const yearEndStr = `${yearStr}-12-31`;
+
+    return {
+      HARIAN: {
+        start: todayStr,
+        end: todayStr,
+        label: `Hari Ini (${formatDateMY(todayStr)})`,
+      },
+      MINGGUAN: {
+        start: weekStartStr,
+        end: weekEndStr,
+        label: `${formatDateMY(weekStartStr)} – ${formatDateMY(weekEndStr)}`,
+      },
+      BULANAN: {
+        start: monthStartStr,
+        end: monthEndStr,
+        label: `${FULL_MONTH_NAMES_MY[now.getMonth()]} ${yearStr}`,
+      },
+      TAHUNAN: {
+        start: yearStartStr,
+        end: yearEndStr,
+        label: `Tahun ${yearStr}`,
+      },
+    };
+  }, []);
 
   const matchedReceiptEntries = useMemo(
     () => buildMatchedReceiptEntries(purchases, receipts),
@@ -357,29 +514,92 @@ export function DashboardPage() {
     userDisplayNameMap,
   ]);
 
-  const rangePayerCatalog = useMemo(
-    () => buildPayerCatalog(filteredPurchases),
-    [buildPayerCatalog, filteredPurchases]
-  );
+  const periodPayerCatalogs = useMemo(() => {
+    const filterByBounds = (start: string, end: string) =>
+      purchases.filter((p) => {
+        const d = p.purchaseDate || '';
+        return d >= start && d <= end;
+      });
 
-  const yearPayerCatalog = useMemo(
-    () => buildPayerCatalog(currentYearPurchases),
-    [buildPayerCatalog, currentYearPurchases]
-  );
+    return {
+      HARIAN: buildPayerCatalog(
+        filterByBounds(statPeriodBounds.HARIAN.start, statPeriodBounds.HARIAN.end)
+      ),
+      MINGGUAN: buildPayerCatalog(
+        filterByBounds(statPeriodBounds.MINGGUAN.start, statPeriodBounds.MINGGUAN.end)
+      ),
+      BULANAN: buildPayerCatalog(
+        filterByBounds(statPeriodBounds.BULANAN.start, statPeriodBounds.BULANAN.end)
+      ),
+      TAHUNAN: buildPayerCatalog(
+        filterByBounds(statPeriodBounds.TAHUNAN.start, statPeriodBounds.TAHUNAN.end)
+      ),
+    };
+  }, [buildPayerCatalog, purchases, statPeriodBounds]);
 
-  const allTimePayerCatalog = useMemo(
-    () => buildPayerCatalog(purchases),
-    [buildPayerCatalog, purchases]
-  );
-
-  const activePayerDetail = useMemo(() => {
+  const activeCatalogDetail = useMemo(() => {
     if (!payerModal) return null;
-    const sourceCatalog =
-      payerModal.scope === 'JULAT'
-        ? rangePayerCatalog
-        : payerModal.scope === 'TAHUN_SEMASA'
-          ? yearPayerCatalog
-          : allTimePayerCatalog;
+    const sourceCatalog = periodPayerCatalogs[payerModal.scope];
+    const bounds = statPeriodBounds[payerModal.scope];
+    const theme = STAT_CATALOG_THEMES[payerModal.scope];
+
+    if (payerModal.payerId === 'SEMUA') {
+      const allItems = sourceCatalog.entries
+        .flatMap((e) => e.items)
+        .sort((a, b) => (b.purchaseDate || '').localeCompare(a.purchaseDate || ''));
+
+      const overallMetrics = computeActualSpendMetrics(allItems, matchedReceiptEntries, true);
+      const receiptKeys = new Set<string>();
+      const payMap = new Map<string, { count: number; total: number }>();
+      const catMap = new Map<string, { count: number; total: number }>();
+
+      allItems.forEach((p) => {
+        const rk = (p.receiptNumber || '').trim() || (p.receiptUrl || '').trim();
+        if (rk) receiptKeys.add(`${p.purchaseDate || ''}_${rk}`);
+
+        const method = (p.paymentMethod || '').trim() || 'Tidak Dinyatakan';
+        const prevPay = payMap.get(method) || { count: 0, total: 0 };
+        prevPay.count += 1;
+        prevPay.total += p.totalPrice || 0;
+        payMap.set(method, prevPay);
+
+        const cName = p.categoryId ? categoryNameMap.get(p.categoryId) || p.categoryId : 'Lain-lain';
+        const prevCat = catMap.get(cName) || { count: 0, total: 0 };
+        prevCat.count += 1;
+        prevCat.total += p.totalPrice || 0;
+        catMap.set(cName, prevCat);
+      });
+
+      const paymentBreakdown = Array.from(payMap.entries())
+        .map(([method, val]) => ({ method, ...val }))
+        .sort((a, b) => b.total - a.total);
+      const categoryBreakdown = Array.from(catMap.entries())
+        .map(([categoryName, val]) => ({ categoryName, ...val }))
+        .sort((a, b) => b.total - a.total);
+
+      return {
+        isAllPayers: true,
+        scope: payerModal.scope,
+        bounds,
+        theme,
+        catalogEntries: sourceCatalog.entries,
+        catalogTotal: sourceCatalog.totalActual,
+        entry: {
+          payerId: 'SEMUA',
+          displayName: 'Semua Pembayar',
+          items: allItems,
+          metrics: overallMetrics,
+          receiptCount: receiptKeys.size,
+          percentage: 100,
+          avgPerTransaction: allItems.length > 0 ? overallMetrics.actualTotal / allItems.length : 0,
+          topPaymentMethod: paymentBreakdown[0]?.method || 'Tiada rekod',
+          latestDate: allItems[0]?.purchaseDate,
+          paymentBreakdown,
+          categoryBreakdown,
+        } satisfies PayerCatalogEntry,
+      };
+    }
+
     const entry = sourceCatalog.entries.find((e) => e.payerId === payerModal.payerId) || {
       payerId: payerModal.payerId,
       displayName: userDisplayNameMap.get(payerModal.payerId.toLowerCase()),
@@ -392,17 +612,23 @@ export function DashboardPage() {
       paymentBreakdown: [],
       categoryBreakdown: [],
     };
+
     return {
-      entry,
+      isAllPayers: false,
+      scope: payerModal.scope,
+      bounds,
+      theme,
+      catalogEntries: sourceCatalog.entries,
       catalogTotal: sourceCatalog.totalActual,
+      entry,
     };
   }, [
     payerModal,
-    rangePayerCatalog,
-    yearPayerCatalog,
-    allTimePayerCatalog,
-    userDisplayNameMap,
+    periodPayerCatalogs,
+    statPeriodBounds,
     matchedReceiptEntries,
+    categoryNameMap,
+    userDisplayNameMap,
   ]);
 
   // KPI Real Calculations
@@ -684,6 +910,135 @@ export function DashboardPage() {
         </div>
       )}
 
+      {/* 4 Katalog Statistik (Harian, Mingguan, Bulanan, Tahunan) */}
+      {!loading && (
+        <section
+          aria-label="Katalog Statistik Mengikut Tempoh"
+          className="grid grid-cols-1 md:grid-cols-2 gap-4"
+        >
+          {(['HARIAN', 'MINGGUAN', 'BULANAN', 'TAHUNAN'] as const).map((scope) => {
+            const theme = STAT_CATALOG_THEMES[scope];
+            const catalog = periodPayerCatalogs[scope];
+            const bounds = statPeriodBounds[scope];
+            const totalItems = catalog.entries.reduce((sum, e) => sum + e.items.length, 0);
+
+            return (
+              <div
+                key={scope}
+                className={`bg-white border ${theme.cardBorder} rounded-xl overflow-hidden flex flex-col justify-between shadow-xs min-w-0`}
+              >
+                {/* Header Katalog Boleh Klik untuk Perincian Penuh */}
+                <button
+                  type="button"
+                  onClick={() => setPayerModal({ scope, payerId: 'SEMUA' })}
+                  className={`w-full text-left px-4 py-3.5 ${theme.headerBg} hover:opacity-95 transition-opacity cursor-pointer`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className={`w-7 h-7 rounded-lg ${theme.iconBg} flex items-center justify-center shrink-0`}>
+                          {scope === 'HARIAN' ? (
+                            <Calendar className="w-4 h-4 text-white" />
+                          ) : scope === 'MINGGUAN' ? (
+                            <ShoppingBag className="w-4 h-4 text-white" />
+                          ) : scope === 'BULANAN' ? (
+                            <CreditCard className="w-4 h-4 text-white" />
+                          ) : (
+                            <User className="w-4 h-4 text-white" />
+                          )}
+                        </span>
+                        <h3 className="font-display text-sm sm:text-base font-bold text-white truncate">
+                          {theme.title}
+                        </h3>
+                      </div>
+                      <p className={`text-xs ${theme.subText} mt-1`}>
+                        {bounds.label} · {totalItems} transaksi
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-mono text-lg font-bold text-white tabular-nums">
+                        {formatRM(catalog.totalActual)}
+                      </div>
+                      <div className={`text-[11px] font-semibold ${theme.subText} mt-0.5`}>
+                        Lihat Perincian →
+                      </div>
+                    </div>
+                  </div>
+                </button>
+
+                {/* Pecahan Kandungan Mengikut Dibayar Oleh */}
+                <div className="p-4 space-y-2.5 flex-1">
+                  <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <span>Pecahan Dibayar Oleh:</span>
+                    <span>Klik ID untuk perincian</span>
+                  </div>
+
+                  {catalog.entries.length === 0 ? (
+                    <div className="py-5 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg bg-slate-50/50">
+                      Tiada rekod ID Pengguna dalam tempoh ini.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {catalog.entries.map((item) => (
+                        <button
+                          key={`${scope}_${item.payerId}`}
+                          type="button"
+                          onClick={() => setPayerModal({ scope, payerId: item.payerId })}
+                          className={`w-full text-left p-3 rounded-lg border border-slate-200 bg-slate-50/60 ${theme.rowHover} transition-colors cursor-pointer space-y-1.5 min-h-[44px]`}
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="min-w-0 truncate">
+                              <span className="text-[11px] text-slate-500 mr-1">Dibayar oleh:</span>
+                              <span className="font-mono text-xs sm:text-sm font-bold text-slate-900">
+                                {item.payerId}
+                              </span>
+                              {item.displayName && (
+                                <span className="text-xs text-slate-500 ml-1.5">
+                                  ({item.displayName})
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono text-xs sm:text-sm font-bold text-slate-900 tabular-nums shrink-0">
+                              {formatRM(item.metrics.actualTotal)}
+                            </span>
+                          </div>
+
+                          <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full ${theme.barColor} rounded-full transition-all`}
+                              style={{ width: `${Math.min(100, item.percentage)}%` }}
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                              <span>{item.items.length} transaksi</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{item.receiptCount} resit</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{item.percentage.toFixed(1)}%</span>
+                              {item.metrics.taxTotal > 0 && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>Cukai {formatRM(item.metrics.taxTotal)}</span>
+                                </>
+                              )}
+                            </div>
+                            <span className={`font-semibold ${theme.accentText} whitespace-nowrap shrink-0`}>
+                              Perincian →
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      )}
+
       {/* 7 Kad KPI */}
       <section aria-label="Petunjuk Prestasi Utama" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-5 shadow-sm">
@@ -887,174 +1242,58 @@ export function DashboardPage() {
         </section>
       )}
 
-      {/* 2 Katalog Statistik Dibayar Oleh (ID Pengguna) */}
+      {/* Ringkasan Modul Pembayaran Bil & Ansuran */}
       {!loading && (
         <section
-          aria-label="Katalog Statistik Dibayar Oleh"
-          className="grid grid-cols-1 lg:grid-cols-2 gap-6"
+          aria-label="Ringkasan Pembayaran Bil dan Ansuran"
+          className="bg-white border border-slate-200 rounded-xl overflow-hidden"
         >
-          {/* Katalog 1: Statistik Pembayar Mengikut Julat Tarikh */}
-          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-4 min-w-0">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <User className="w-4 h-4 text-emerald-700 shrink-0" />
-                  <h3 className="font-display text-sm font-bold text-slate-900">
-                    Katalog Statistik Dibayar Oleh (Julat Dipilih)
-                  </h3>
-                </div>
-                <p className="text-xs text-slate-500 mt-1">
-                  Perbelanjaan sebenar termasuk cukai bagi {formatDateMY(dateBounds.start)} – {formatDateMY(dateBounds.end)}. Klik mana-mana ID Pengguna untuk perincian.
-                </p>
-              </div>
-              <div className="text-right shrink-0">
-                <div className="text-[11px] text-slate-500">Jumlah Julat</div>
-                <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                  {formatRM(rangePayerCatalog.totalActual)}
-                </div>
-              </div>
+          <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-emerald-700" />
+              <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                Ringkasan Pembayaran Bil &amp; Ansuran ({billPaymentSummary.currentMonthKey})
+              </h3>
             </div>
-
-            {rangePayerCatalog.entries.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg bg-slate-50/50">
-                Tiada rekod ID Pengguna atau pembelian dalam julat tarikh ini.
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {rangePayerCatalog.entries.map((item) => (
-                  <button
-                    key={`range_${item.payerId}`}
-                    type="button"
-                    onClick={() => setPayerModal({ payerId: item.payerId, scope: 'JULAT' })}
-                    className="w-full text-left p-3.5 rounded-lg border border-slate-200 bg-slate-50/60 hover:bg-slate-100/80 hover:border-slate-300 transition-colors cursor-pointer space-y-2 min-h-[44px]"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <span className="font-mono text-sm font-bold text-slate-900 break-all">
-                          {item.payerId}
-                        </span>
-                        {item.displayName && (
-                          <span className="text-xs text-slate-500 ml-2">
-                            {item.displayName}
-                          </span>
-                        )}
-                      </div>
-                      <span className="font-mono text-sm font-bold text-slate-900 tabular-nums shrink-0">
-                        {formatRM(item.metrics.actualTotal)}
-                      </span>
-                    </div>
-
-                    <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-emerald-600 rounded-full transition-all"
-                        style={{ width: `${Math.min(100, item.percentage)}%` }}
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
-                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
-                        <span>{item.items.length} transaksi</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{item.receiptCount} resit</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{item.percentage.toFixed(1)}%</span>
-                        {item.metrics.taxTotal > 0 && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>Cukai {formatRM(item.metrics.taxTotal)}</span>
-                          </>
-                        )}
-                      </div>
-                      <span className="font-semibold text-emerald-700 whitespace-nowrap shrink-0">
-                        Perincian →
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
+            <Link
+              to="/pembayaran-bil"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+            >
+              <span>Buka Pembayaran Bil &amp; Ansuran</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
           </div>
-
-          {/* Katalog 2: Statistik Pembayar Tahun Semasa & Kaedah Bayaran */}
-          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-4 min-w-0">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <CreditCard className="w-4 h-4 text-blue-700 shrink-0" />
-                  <h3 className="font-display text-sm font-bold text-slate-900">
-                    Katalog Statistik Dibayar Oleh (Tahun {currentYearStr} &amp; Kaedah Bayaran)
-                  </h3>
-                </div>
-                <p className="text-xs text-slate-500 mt-1">
-                  Ringkasan tahunan mengikut ID Pengguna beserta kaedah bayaran utama &amp; purata transaksi. Klik untuk perincian.
-                </p>
-              </div>
-              <div className="text-right shrink-0">
-                <div className="text-[11px] text-slate-500">Tahun {currentYearStr}</div>
-                <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                  {formatRM(yearPayerCatalog.totalActual)}
-                </div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
+            <div className="p-4">
+              <div className="text-[11px] text-slate-500 font-medium">Komitmen Bulan Semasa</div>
+              <div className="font-mono text-lg font-bold text-slate-900 mt-1 tabular-nums">
+                {formatRM(billPaymentSummary.monthCommitment)}
               </div>
             </div>
-
-            {yearPayerCatalog.entries.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg bg-slate-50/50">
-                Tiada rekod ID Pengguna atau pembelian bagi tahun {currentYearStr}.
+            <div className="p-4">
+              <div className="text-[11px] text-slate-500 font-medium">Sudah Dibayar Bulan Ini</div>
+              <div className="font-mono text-lg font-bold text-emerald-700 mt-1 tabular-nums">
+                {formatRM(billPaymentSummary.monthPaid)}
               </div>
-            ) : (
-              <div className="space-y-2.5">
-                {yearPayerCatalog.entries.map((item) => (
-                  <button
-                    key={`year_${item.payerId}`}
-                    type="button"
-                    onClick={() => setPayerModal({ payerId: item.payerId, scope: 'TAHUN_SEMASA' })}
-                    className="w-full text-left p-3.5 rounded-lg border border-slate-200 bg-slate-50/60 hover:bg-slate-100/80 hover:border-slate-300 transition-colors cursor-pointer space-y-2 min-h-[44px]"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <span className="font-mono text-sm font-bold text-slate-900 break-all">
-                          {item.payerId}
-                        </span>
-                        {item.displayName && (
-                          <span className="text-xs text-slate-500 ml-2">
-                            {item.displayName}
-                          </span>
-                        )}
-                      </div>
-                      <span className="font-mono text-sm font-bold text-slate-900 tabular-nums shrink-0">
-                        {formatRM(item.metrics.actualTotal)}
-                      </span>
-                    </div>
-
-                    <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-blue-600 rounded-full transition-all"
-                        style={{ width: `${Math.min(100, item.percentage)}%` }}
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
-                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
-                        <span>{item.topPaymentMethod}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{item.items.length} item</span>
-                        <span aria-hidden="true">·</span>
-                        <span>Purata {formatRM(item.avgPerTransaction)}</span>
-                        {item.latestDate && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>Terkini {formatDateMY(item.latestDate)}</span>
-                          </>
-                        )}
-                      </div>
-                      <span className="font-semibold text-blue-700 whitespace-nowrap shrink-0">
-                        Perincian →
-                      </span>
-                    </div>
-                  </button>
-                ))}
+            </div>
+            <div className="p-4">
+              <div className="text-[11px] text-slate-500 font-medium">Baki Belum Dijelaskan</div>
+              <div className="font-mono text-lg font-bold text-amber-700 mt-1 tabular-nums">
+                {formatRM(billPaymentSummary.totalUnpaidBalance)}
               </div>
-            )}
+            </div>
+            <div className="p-4">
+              <div className="text-[11px] text-slate-500 font-medium">Amaran Bil &amp; Ansuran</div>
+              <div className="text-sm font-bold mt-1 flex flex-wrap items-center gap-2">
+                <span className={billPaymentSummary.overdueCount > 0 ? 'text-red-700' : 'text-slate-700'}>
+                  {billPaymentSummary.overdueCount} lewat
+                </span>
+                <span className="text-slate-300">·</span>
+                <span className={billPaymentSummary.dueSoonCount > 0 ? 'text-amber-700' : 'text-slate-700'}>
+                  {billPaymentSummary.dueSoonCount} hampir tamat
+                </span>
+              </div>
+            </div>
           </div>
         </section>
       )}
@@ -1238,31 +1477,32 @@ export function DashboardPage() {
         </div>
       </section>
 
-      {/* Modal Perincian Katalog Statistik Dibayar Oleh */}
-      {payerModal && activePayerDetail && (
+      {/* Modal Perincian Katalog Statistik */}
+      {payerModal && activeCatalogDetail && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white border border-slate-200 rounded-xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-xl">
-            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-3 bg-slate-50">
+            <div className={`px-4 sm:px-6 py-4 flex items-start justify-between gap-3 ${activeCatalogDetail.theme.headerBg}`}>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <Receipt className="w-4 h-4 text-emerald-700 shrink-0" />
-                  <h3 className="font-display text-base font-bold text-slate-900 truncate">
-                    Perincian Dibayar Oleh: <span className="font-mono">{activePayerDetail.entry.payerId}</span>
+                  <Receipt className="w-4 h-4 text-white shrink-0" />
+                  <h3 className="font-display text-base font-bold text-white truncate">
+                    {activeCatalogDetail.theme.title}
+                    {activeCatalogDetail.isAllPayers
+                      ? ' — Semua Pembayar'
+                      : ` — Dibayar oleh: ${activeCatalogDetail.entry.payerId}`}
                   </h3>
                 </div>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {activePayerDetail.entry.displayName ? `${activePayerDetail.entry.displayName} · ` : ''}
-                  {payerModal.scope === 'JULAT'
-                    ? `Julat Dipilih (${formatDateMY(dateBounds.start)} – ${formatDateMY(dateBounds.end)})`
-                    : payerModal.scope === 'TAHUN_SEMASA'
-                      ? `Sepanjang Tahun ${currentYearStr}`
-                      : 'Semua Masa'}
+                <p className={`text-xs mt-0.5 ${activeCatalogDetail.theme.subText}`}>
+                  {activeCatalogDetail.bounds.label}
+                  {!activeCatalogDetail.isAllPayers && activeCatalogDetail.entry.displayName
+                    ? ` · ${activeCatalogDetail.entry.displayName}`
+                    : ''}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setPayerModal(null)}
-                className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 shrink-0"
+                className="p-2 rounded-lg text-white/80 hover:text-white hover:bg-white/15 shrink-0"
                 aria-label="Tutup modal perincian"
               >
                 <X className="w-5 h-5" />
@@ -1270,38 +1510,67 @@ export function DashboardPage() {
             </div>
 
             <div className="p-4 sm:p-6 overflow-y-auto space-y-5">
-              {/* Penukar Tempoh dalam Modal */}
+              {/* Penukar Katalog Tempoh & Pautan Rekod Pembelian */}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                  {(
-                    [
-                      { id: 'JULAT', label: 'Julat Dipilih' },
-                      { id: 'TAHUN_SEMASA', label: `Tahun ${currentYearStr}` },
-                      { id: 'SEMUA', label: 'Semua Masa' },
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setPayerModal({ payerId: payerModal.payerId, scope: tab.id })}
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
-                        payerModal.scope === tab.id
-                          ? 'bg-white text-slate-900 shadow-sm'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
+                <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                  {(['HARIAN', 'MINGGUAN', 'BULANAN', 'TAHUNAN'] as const).map((tabScope) => {
+                    const tTheme = STAT_CATALOG_THEMES[tabScope];
+                    return (
+                      <button
+                        key={tabScope}
+                        type="button"
+                        onClick={() =>
+                          setPayerModal({ payerId: payerModal.payerId, scope: tabScope })
+                        }
+                        className={`px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors ${
+                          payerModal.scope === tabScope
+                            ? tTheme.pillActive
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {tTheme.shortLabel}
+                      </button>
+                    );
+                  })}
                 </div>
                 <Link
                   to="/pembelian"
                   onClick={() => setPayerModal(null)}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap"
+                  className={`inline-flex items-center gap-1.5 text-xs font-semibold ${activeCatalogDetail.theme.accentText} hover:underline whitespace-nowrap`}
                 >
                   <span>Lihat di Rekod Pembelian</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </Link>
+              </div>
+
+              {/* Penapis Pantas Dibayar Oleh */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPayerModal({ scope: payerModal.scope, payerId: 'SEMUA' })}
+                  className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors min-h-[36px] ${
+                    payerModal.payerId === 'SEMUA'
+                      ? 'bg-slate-900 border-slate-900 text-white'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Semua ({formatRM(activeCatalogDetail.catalogTotal)})
+                </button>
+                {activeCatalogDetail.catalogEntries.map((ce) => (
+                  <button
+                    key={`filter_${ce.payerId}`}
+                    type="button"
+                    onClick={() => setPayerModal({ scope: payerModal.scope, payerId: ce.payerId })}
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors min-h-[36px] ${
+                      payerModal.payerId === ce.payerId
+                        ? `${activeCatalogDetail.theme.pillActive} border-transparent`
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="font-mono font-semibold">{ce.payerId}</span> ·{' '}
+                    <span className="font-mono tabular-nums">{formatRM(ce.metrics.actualTotal)}</span>
+                  </button>
+                ))}
               </div>
 
               {/* Ringkasan 4 Metrik Utama */}
@@ -1309,55 +1578,104 @@ export function DashboardPage() {
                 <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50">
                   <div className="text-[11px] text-slate-500">Perbelanjaan Sebenar</div>
                   <div className="font-mono text-base font-bold text-slate-900 mt-1 tabular-nums">
-                    {formatRM(activePayerDetail.entry.metrics.actualTotal)}
+                    {formatRM(activeCatalogDetail.entry.metrics.actualTotal)}
                   </div>
                 </div>
                 <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50">
                   <div className="text-[11px] text-slate-500">Harga Item &amp; Cukai</div>
                   <div className="font-mono text-sm font-bold text-slate-900 mt-1 tabular-nums">
-                    {formatRM(activePayerDetail.entry.metrics.itemsTotal)}
+                    {formatRM(activeCatalogDetail.entry.metrics.itemsTotal)}
                   </div>
                   <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                    Cukai: +{formatRM(activePayerDetail.entry.metrics.taxTotal)}
-                    {activePayerDetail.entry.metrics.discountTotal > 0
-                      ? ` · Diskaun: -${formatRM(activePayerDetail.entry.metrics.discountTotal)}`
+                    Cukai: +{formatRM(activeCatalogDetail.entry.metrics.taxTotal)}
+                    {activeCatalogDetail.entry.metrics.discountTotal > 0
+                      ? ` · Diskaun: -${formatRM(activeCatalogDetail.entry.metrics.discountTotal)}`
                       : ''}
                   </div>
                 </div>
                 <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50">
                   <div className="text-[11px] text-slate-500">Transaksi &amp; Resit</div>
                   <div className="font-mono text-base font-bold text-slate-900 mt-1 tabular-nums">
-                    {activePayerDetail.entry.items.length} item
+                    {activeCatalogDetail.entry.items.length} item
                   </div>
                   <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                    {activePayerDetail.entry.receiptCount} resit · Purata {formatRM(activePayerDetail.entry.avgPerTransaction)}
+                    {activeCatalogDetail.entry.receiptCount} resit · Purata {formatRM(activeCatalogDetail.entry.avgPerTransaction)}
                   </div>
                 </div>
                 <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50">
-                  <div className="text-[11px] text-slate-500">Sumbangan Pembayar</div>
-                  <div className="font-mono text-base font-bold text-emerald-700 mt-1 tabular-nums">
-                    {activePayerDetail.entry.percentage.toFixed(1)}%
+                  <div className="text-[11px] text-slate-500">
+                    {activeCatalogDetail.isAllPayers ? 'Bilangan Pembayar' : 'Sumbangan Pembayar'}
+                  </div>
+                  <div className={`font-mono text-base font-bold ${activeCatalogDetail.theme.accentText} mt-1 tabular-nums`}>
+                    {activeCatalogDetail.isAllPayers
+                      ? `${activeCatalogDetail.catalogEntries.filter((e) => e.items.length > 0).length} pembayar`
+                      : `${activeCatalogDetail.entry.percentage.toFixed(1)}%`}
                   </div>
                   <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                    Daripada {formatRM(activePayerDetail.catalogTotal)}
+                    Daripada {formatRM(activeCatalogDetail.catalogTotal)}
                   </div>
                 </div>
               </div>
+
+              {/* Pecahan Dibayar Oleh (ketika paparan Semua) */}
+              {activeCatalogDetail.isAllPayers && activeCatalogDetail.catalogEntries.length > 0 && (
+                <div className="border border-slate-200 rounded-lg p-4 space-y-3">
+                  <h4 className="text-xs font-bold text-slate-900">
+                    Pecahan Mengikut Dibayar Oleh ({activeCatalogDetail.catalogEntries.length})
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {activeCatalogDetail.catalogEntries.map((ce) => (
+                      <button
+                        key={`modal_payer_${ce.payerId}`}
+                        type="button"
+                        onClick={() =>
+                          setPayerModal({ scope: payerModal.scope, payerId: ce.payerId })
+                        }
+                        className={`text-left p-3 rounded-lg border border-slate-200 bg-slate-50/70 ${activeCatalogDetail.theme.rowHover} transition-colors space-y-1.5`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-mono font-bold text-slate-900 truncate">
+                            {ce.payerId}
+                            {ce.displayName ? ` (${ce.displayName})` : ''}
+                          </span>
+                          <span className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
+                            {formatRM(ce.metrics.actualTotal)}
+                          </span>
+                        </div>
+                        <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full ${activeCatalogDetail.theme.barColor} rounded-full`}
+                            style={{ width: `${Math.min(100, ce.percentage)}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] text-slate-600 tabular-nums">
+                          <span>
+                            {ce.items.length} transaksi · {ce.percentage.toFixed(1)}%
+                          </span>
+                          <span className={`font-semibold ${activeCatalogDetail.theme.accentText}`}>
+                            Lihat →
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Pecahan Kaedah Bayaran & Kategori */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="border border-slate-200 rounded-lg p-4 space-y-3">
                   <h4 className="text-xs font-bold text-slate-900">
-                    Pecahan Kaedah Bayaran ({activePayerDetail.entry.paymentBreakdown.length})
+                    Pecahan Kaedah Bayaran ({activeCatalogDetail.entry.paymentBreakdown.length})
                   </h4>
-                  {activePayerDetail.entry.paymentBreakdown.length === 0 ? (
+                  {activeCatalogDetail.entry.paymentBreakdown.length === 0 ? (
                     <p className="text-xs text-slate-500">Tiada rekod kaedah bayaran.</p>
                   ) : (
                     <div className="space-y-2.5">
-                      {activePayerDetail.entry.paymentBreakdown.map((pb) => {
+                      {activeCatalogDetail.entry.paymentBreakdown.map((pb) => {
                         const pct =
-                          activePayerDetail.entry.metrics.itemsTotal > 0
-                            ? (pb.total / activePayerDetail.entry.metrics.itemsTotal) * 100
+                          activeCatalogDetail.entry.metrics.itemsTotal > 0
+                            ? (pb.total / activeCatalogDetail.entry.metrics.itemsTotal) * 100
                             : 0;
                         return (
                           <div key={pb.method} className="space-y-1">
@@ -1369,7 +1687,7 @@ export function DashboardPage() {
                             </div>
                             <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
                               <div
-                                className="h-full bg-blue-600 rounded-full"
+                                className={`h-full ${activeCatalogDetail.theme.barColor} rounded-full`}
                                 style={{ width: `${Math.min(100, pct)}%` }}
                               />
                             </div>
@@ -1382,16 +1700,16 @@ export function DashboardPage() {
 
                 <div className="border border-slate-200 rounded-lg p-4 space-y-3">
                   <h4 className="text-xs font-bold text-slate-900">
-                    Pecahan Mengikut Kategori ({activePayerDetail.entry.categoryBreakdown.length})
+                    Pecahan Mengikut Kategori ({activeCatalogDetail.entry.categoryBreakdown.length})
                   </h4>
-                  {activePayerDetail.entry.categoryBreakdown.length === 0 ? (
+                  {activeCatalogDetail.entry.categoryBreakdown.length === 0 ? (
                     <p className="text-xs text-slate-500">Tiada rekod kategori.</p>
                   ) : (
                     <div className="space-y-2.5">
-                      {activePayerDetail.entry.categoryBreakdown.map((cb) => {
+                      {activeCatalogDetail.entry.categoryBreakdown.map((cb) => {
                         const pct =
-                          activePayerDetail.entry.metrics.itemsTotal > 0
-                            ? (cb.total / activePayerDetail.entry.metrics.itemsTotal) * 100
+                          activeCatalogDetail.entry.metrics.itemsTotal > 0
+                            ? (cb.total / activeCatalogDetail.entry.metrics.itemsTotal) * 100
                             : 0;
                         return (
                           <div key={cb.categoryName} className="space-y-1">
@@ -1403,7 +1721,7 @@ export function DashboardPage() {
                             </div>
                             <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
                               <div
-                                className="h-full bg-emerald-600 rounded-full"
+                                className={`h-full ${activeCatalogDetail.theme.barColor} rounded-full`}
                                 style={{ width: `${Math.min(100, pct)}%` }}
                               />
                             </div>
@@ -1419,12 +1737,12 @@ export function DashboardPage() {
               <div className="border border-slate-200 rounded-lg overflow-hidden">
                 <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                   <h4 className="text-xs font-bold text-slate-900">
-                    Senarai Transaksi ({activePayerDetail.entry.items.length})
+                    Senarai Transaksi ({activeCatalogDetail.entry.items.length})
                   </h4>
                 </div>
-                {activePayerDetail.entry.items.length === 0 ? (
+                {activeCatalogDetail.entry.items.length === 0 ? (
                   <div className="p-6 text-center text-xs text-slate-500">
-                    Tiada rekod transaksi pembelian bagi pembayar ini dalam tempoh yang dipilih.
+                    Tiada rekod transaksi pembelian dalam tempoh ini.
                   </div>
                 ) : (
                   <>
@@ -1434,14 +1752,21 @@ export function DashboardPage() {
                           <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600">
                             <th className="py-2.5 px-3 font-semibold">Tarikh</th>
                             <th className="py-2.5 px-3 font-semibold">Barang &amp; Kategori</th>
+                            {activeCatalogDetail.isAllPayers && (
+                              <th className="py-2.5 px-3 font-semibold">Dibayar Oleh</th>
+                            )}
                             <th className="py-2.5 px-3 font-semibold">Pembekal / Resit</th>
                             <th className="py-2.5 px-3 font-semibold">Kaedah Bayaran</th>
                             <th className="py-2.5 px-3 font-semibold text-right">Jumlah</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {activePayerDetail.entry.items.map((p) => {
+                          {activeCatalogDetail.entry.items.map((p) => {
                             const catLabel = p.categoryId ? categoryNameMap.get(p.categoryId) || p.categoryId : 'Lain-lain';
+                            const resolvedPayer =
+                              (p.paidByUserId || '').trim() ||
+                              purchaseReceiptPayerMap.get(p.id) ||
+                              '-';
                             return (
                               <tr key={p.id} className="hover:bg-slate-50">
                                 <td className="py-2.5 px-3 font-mono text-slate-700 whitespace-nowrap tabular-nums">
@@ -1454,6 +1779,11 @@ export function DashboardPage() {
                                     {p.subcategory ? ` · ${p.subcategory}` : ''}
                                   </div>
                                 </td>
+                                {activeCatalogDetail.isAllPayers && (
+                                  <td className="py-2.5 px-3 font-mono text-slate-800 whitespace-nowrap">
+                                    {resolvedPayer}
+                                  </td>
+                                )}
                                 <td className="py-2.5 px-3 text-slate-600">
                                   <div>{p.supplier || '-'}</div>
                                   {p.receiptNumber && (
@@ -1476,8 +1806,12 @@ export function DashboardPage() {
                     </div>
 
                     <div className="sm:hidden divide-y divide-slate-100">
-                      {activePayerDetail.entry.items.map((p) => {
+                      {activeCatalogDetail.entry.items.map((p) => {
                         const catLabel = p.categoryId ? categoryNameMap.get(p.categoryId) || p.categoryId : 'Lain-lain';
+                        const resolvedPayer =
+                          (p.paidByUserId || '').trim() ||
+                          purchaseReceiptPayerMap.get(p.id) ||
+                          '-';
                         return (
                           <div key={p.id} className="p-3 space-y-1 text-xs">
                             <div className="flex items-start justify-between gap-2">
@@ -1491,6 +1825,7 @@ export function DashboardPage() {
                               {p.subcategory ? ` · ${p.subcategory}` : ''}
                             </div>
                             <div className="text-[11px] text-slate-600">
+                              {activeCatalogDetail.isAllPayers ? `Dibayar: ${resolvedPayer} · ` : ''}
                               {p.paymentMethod || 'Tiada kaedah'}
                               {p.supplier ? ` · ${p.supplier}` : ''}
                               {p.receiptNumber ? ` · Resit: ${p.receiptNumber}` : ''}

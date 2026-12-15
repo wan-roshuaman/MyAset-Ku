@@ -270,12 +270,23 @@ export function PurchasesPage() {
   }, [family, profile, isAdmin]);
 
   const activeCategories = useMemo(
-    () => categories.filter((c) => !c.isArchived),
+    () =>
+      categories
+        .filter((c) => !c.isArchived)
+        .sort((a, b) => a.name.localeCompare(b.name, 'ms', { sensitivity: 'base' })),
     [categories]
   );
 
   const linkableAssets = useMemo(
-    () => assets.filter((a) => a.status !== 'Diarkibkan'),
+    () =>
+      assets
+        .filter((a) => a.status !== 'Diarkibkan')
+        .sort((a, b) => {
+          const cmp = a.name.localeCompare(b.name, 'ms', { sensitivity: 'base' });
+          return cmp !== 0
+            ? cmp
+            : a.assetCode.localeCompare(b.assetCode, 'ms', { sensitivity: 'base' });
+        }),
     [assets]
   );
 
@@ -340,10 +351,18 @@ export function PurchasesPage() {
   );
 
   const selectedCategorySubcategories = useMemo(() => {
-    const base = selectedFormCategory?.subcategories || [];
-    const list = new Set<string>(base);
-    if (subcategory.trim()) list.add(subcategory.trim());
-    return Array.from(list);
+    const dedup = new Map<string, string>();
+    const addSub = (val?: string) => {
+      const trimmed = (val || '').trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (!dedup.has(key)) dedup.set(key, trimmed);
+    };
+    (selectedFormCategory?.subcategories || []).forEach(addSub);
+    addSub(subcategory);
+    return Array.from(dedup.values()).sort((a, b) =>
+      a.localeCompare(b, 'ms', { sensitivity: 'base' })
+    );
   }, [selectedFormCategory, subcategory]);
 
   const availableYears = useMemo(() => {
@@ -881,7 +900,12 @@ export function PurchasesPage() {
       setFormError('Sila pilih tarikh pembelian yang sah.');
       return;
     }
-    const qtyNum = Number(quantity);
+    const trimmedQty = quantity.trim();
+    if (!/^\d+(\.\d{1,2})?$/.test(trimmedQty)) {
+      setFormError('Kuantiti mestilah nombor sah sehingga 2 tempat perpuluhan (contoh: 1, 0.5, 2.25).');
+      return;
+    }
+    const qtyNum = Math.round(Number(trimmedQty) * 100) / 100;
     const unitNum = Number(unitPrice);
     const totalNum = Number(totalPrice);
     if (Number.isNaN(qtyNum) || qtyNum <= 0) {
@@ -2291,8 +2315,9 @@ export function PurchasesPage() {
                   </label>
                   <input
                     type="number"
-                    min="1"
-                    step="1"
+                    min="0.01"
+                    step="0.01"
+                    inputMode="decimal"
                     required
                     value={quantity}
                     onChange={(e) => handleQtyOrPriceChange(e.target.value, unitPrice)}

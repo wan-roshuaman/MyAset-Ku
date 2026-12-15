@@ -34,6 +34,10 @@
           "type": "array",
           "description": "Senarai ID Pengguna ahli aktif dalam keluarga (tanpa PII)"
         },
+        "memberDirectory": {
+          "type": "array",
+          "description": "Direktori ringkas ahli keluarga tanpa PII ({ userId, displayName, status }) untuk paparan Nama (ID Pengguna) masa nyata"
+        },
         "currency": {
           "type": "string",
           "enum": ["MYR"],
@@ -614,7 +618,7 @@
         },
         "entityType": {
           "type": "string",
-          "enum": ["ASSET", "PURCHASE", "MAINTENANCE"]
+          "enum": ["ASSET", "PURCHASE", "MAINTENANCE", "PAYMENT"]
         },
         "entityId": {
           "type": "string",
@@ -749,6 +753,200 @@
         }
       },
       "required": ["familyId", "warrantyAlertDays", "serviceAlertDays", "enableAuditTrail", "defaultDateFormat", "createdAt", "updatedAt", "createdBy"]
+    },
+    "PaymentCategory": {
+      "title": "PaymentCategory",
+      "description": "Kategori dan subkategori pembayaran bil serta ansuran keluarga.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "subcategories": {
+          "type": "array",
+          "description": "Senarai subkategori pembayaran"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "isSystemDefault": {
+          "type": "boolean"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        }
+      },
+      "required": ["familyId", "code", "name", "subcategories", "isActive", "sortOrder", "createdAt", "updatedAt", "createdBy"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Rekod pembayaran bil utiliti, ansuran, cukai, takaful, pendidikan dan komitmen berkala keluarga.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "paymentId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "assetId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "ID aset berpaut (pilihan)"
+        },
+        "paymentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "subcategory": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "accountNumber": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "billingMonth": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7
+        },
+        "amount": {
+          "type": "number"
+        },
+        "paidAmount": {
+          "type": "number"
+        },
+        "billDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "dueDate": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "paymentDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Belum Bayar", "Sudah Bayar", "Lewat Bayar", "Separa Bayar"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["FPX", "DuitNow", "Kad Debit", "Kad Kredit", "Tunai", "Pindahan Bank", "Lain-lain"]
+        },
+        "paidByUserId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "receiptUrl": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "receiptStoragePath": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "receiptFileName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "receiptContentType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "isRecurring": {
+          "type": "boolean"
+        },
+        "recurrenceFrequency": {
+          "type": "string",
+          "enum": ["Mingguan", "Bulanan", "Setiap 3 Bulan", "Setiap 6 Bulan", "Tahunan", "Tersuai"]
+        },
+        "customIntervalDays": {
+          "type": "number"
+        },
+        "recurrenceParentId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "isDeleted": {
+          "type": "boolean"
+        },
+        "deletedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "deletedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        }
+      },
+      "required": ["familyId", "paymentId", "paymentName", "category", "subcategory", "provider", "billingMonth", "amount", "dueDate", "status", "paymentMethod", "isRecurring", "isDeleted", "createdAt", "updatedAt", "createdBy"]
     }
   },
   "firestore": {
@@ -795,6 +993,14 @@
     "/systemSettings/{familyId}": {
       "schema": { "$ref": "#/entities/SystemSetting" },
       "description": "Tetapan sistem bagi setiap keluarga."
+    },
+    "/paymentCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/PaymentCategory" },
+      "description": "Kategori dan subkategori pembayaran bil serta ansuran mengikut keluarga."
+    },
+    "/paymentRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Rekod pembayaran bil, ansuran, cukai dan komitmen berkala keluarga."
     }
   }
 }

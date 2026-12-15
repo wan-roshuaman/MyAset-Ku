@@ -28,6 +28,9 @@ const CategoriesPage = lazy(() =>
 const PurchasesPage = lazy(() =>
   import('./pages/PurchasesPage').then((m) => ({ default: m.PurchasesPage }))
 );
+const BillPaymentsPage = lazy(() =>
+  import('./pages/BillPaymentsPage').then((m) => ({ default: m.BillPaymentsPage }))
+);
 const MaintenancePage = lazy(() =>
   import('./pages/MaintenancePage').then((m) => ({ default: m.MaintenancePage }))
 );
@@ -96,6 +99,7 @@ export default function App() {
                 <Route path="aset" element={<AssetsPage />} />
                 <Route path="aset/:assetId" element={<AssetDetailPage />} />
                 <Route path="pembelian" element={<PurchasesPage />} />
+                <Route path="pembayaran-bil" element={<BillPaymentsPage />} />
                 <Route path="penyelenggaraan" element={<MaintenancePage />} />
                 <Route path="penggunaan" element={<UsagePage />} />
                 <Route path="peringatan" element={<RemindersPage />} />
